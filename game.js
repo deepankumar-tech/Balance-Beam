@@ -164,7 +164,22 @@ class LevelRegistry {
             id: index + 1,
             name: `Level ${index + 1}`,
             configured: false,
+            holdDuration: 2.0,
+            criticalLimitDuration: 2.5,
+            lockedWeights: [],
+            movableWeights: [],
         }));
+
+        // Level 1: Balance Basics — 1 beam, 1 pivot, 1 movable weight, no time pressure
+        this.levels[0] = {
+            id: 1,
+            name: 'Balance Basics',
+            configured: true,
+            holdDuration: 2.0,
+            criticalLimitDuration: Infinity,
+            lockedWeights: [],
+            movableWeights: [{ type: 'KG_2', x: 180, y: 600 }],
+        };
     }
 
     getCurrentLevel() {
@@ -1420,13 +1435,6 @@ class GameEngine {
             this.weightManager
         );
 
-        // Spawn initial laboratory weights on the workbench
-        this.weightManager.spawnWeight('KG_1', 90, this.environment.groundY);
-        this.weightManager.spawnWeight('KG_2', 140, this.environment.groundY);
-        this.weightManager.spawnWeight('KG_3', 195, this.environment.groundY);
-        this.weightManager.spawnWeight('KG_5', 255, this.environment.groundY);
-        this.weightManager.spawnWeight('KG_10', 325, this.environment.groundY);
-
         this.state = GAME_STATE.READY;
         this.running = false;
         this.rafId = null;
@@ -1434,6 +1442,36 @@ class GameEngine {
         this.accumulator = 0;
 
         this._tick = this._loop.bind(this);
+        this.loadLevel(0);
+    }
+
+    loadLevel(index) {
+        if (!this.levels.setLevel(index)) return;
+        const level = this.levels.getCurrentLevel();
+
+        this.physics.reset();
+        this.weightManager.clear();
+        this.balanceMonitor.reset();
+        this.balanceMonitor.holdDuration = level.holdDuration ?? 2.0;
+        this.balanceMonitor.criticalLimitDuration =
+            level.criticalLimitDuration ?? 2.5;
+
+        for (const lw of level.lockedWeights || []) {
+            this.weightManager.spawnWeight(lw.type, 0, 0, {
+                onBeam: true,
+                beamDistance: lw.beamDistance,
+                locked: true,
+            });
+        }
+
+        for (const mw of level.movableWeights || []) {
+            this.weightManager.spawnWeight(mw.type, mw.x, mw.y, {
+                onBeam: false,
+                locked: false,
+            });
+        }
+
+        this.state = GAME_STATE.PLAYING;
     }
 
     start() {
@@ -1471,6 +1509,13 @@ class GameEngine {
     }
 
         update(dt) {
+            if (this.input.wasPressed('KeyR')) {
+                this.loadLevel(this.levels.currentIndex);
+                return;
+            }
+
+            if (this.state !== GAME_STATE.PLAYING) return;
+
             this.weightManager.update(dt, this.input);
             this.physics.step(dt);
             this.balanceMonitor.update(dt);
@@ -1487,6 +1532,53 @@ class GameEngine {
             this.environment.render(ctx, this.state, this.levels.totalLevels);
             this.weightManager.render(ctx);
             this.balanceMonitor.render(ctx, CONFIG.LOGICAL_WIDTH);
+            this._renderLevelTutorial(ctx);
+        }
+
+        _renderLevelTutorial(ctx) {
+            const level = this.levels.getCurrentLevel();
+            if (level.id !== 1) return;
+
+            const hasBeamWeight = this.weightManager.weights.some((w) => w.onBeam);
+            let message = '';
+            if (this.state === GAME_STATE.LEVEL_COMPLETE) {
+                message =
+                    'Level 1 Complete! Net torque τ = mass × g × distance = 0 when balanced. Press R to replay.';
+            } else if (!hasBeamWeight) {
+                message =
+                    'Level 1: Drag the 2 kg weight onto the beam (or press Space) to see how distance creates torque.';
+            } else if (!this.physics.isBalanced()) {
+                message =
+                    'Slide the weight toward the center pivot (0.00 m) so net torque approaches 0 N·m.';
+            } else {
+                message =
+                    'Hold the beam level for 2.0 seconds to complete Level 1!';
+            }
+
+            ctx.save();
+            ctx.font = '500 13px system-ui, sans-serif';
+            const boxW = Math.min(720, ctx.measureText(message).width + 36);
+            const x = (CONFIG.LOGICAL_WIDTH - boxW) / 2;
+            const y = 114;
+
+            ctx.fillStyle =
+                this.state === GAME_STATE.LEVEL_COMPLETE
+                    ? 'rgba(6, 78, 59, 0.85)'
+                    : 'rgba(15, 23, 42, 0.82)';
+            ctx.strokeStyle =
+                this.state === GAME_STATE.LEVEL_COMPLETE
+                    ? 'rgba(52, 211, 153, 0.7)'
+                    : 'rgba(56, 189, 248, 0.45)';
+            ctx.lineWidth = 1.2;
+            this.environment._roundRect(ctx, x, y, boxW, 34, 8);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = '#e2e8f0';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(message, CONFIG.LOGICAL_WIDTH / 2, y + 17);
+            ctx.restore();
         }
 
         destroy() {
