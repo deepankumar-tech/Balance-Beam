@@ -2675,7 +2675,104 @@ class GameEngine {
         this.canvasManager.canvas.addEventListener('click', this._onCanvasClick);
 
         this._tick = this._loop.bind(this);
-        this.loadLevel(0);
+        this._initMenus();
+        this.state = GAME_STATE.READY;
+        this._syncMenus();
+    }
+
+    _initMenus() {
+        this.ui = {
+            btnPause: document.getElementById('btn-pause'),
+            menuMain: document.getElementById('menu-main'),
+            menuPause: document.getElementById('menu-pause'),
+            menuInstructions: document.getElementById('menu-instructions'),
+            menuSettings: document.getElementById('menu-settings'),
+            btnToggleMute: document.getElementById('btn-toggle-mute'),
+            btnToggleMusic: document.getElementById('btn-toggle-music'),
+        };
+
+        document.getElementById('btn-play')?.addEventListener('click', () => {
+            this.loadLevel(this.levels.unlockedMaxIndex);
+            this._syncMenus();
+        });
+        document.getElementById('btn-levels')?.addEventListener('click', () => {
+            this.showLevelSelect = true;
+            this._syncMenus();
+        });
+        document.getElementById('btn-instructions')?.addEventListener('click', () => {
+            this.ui.menuMain?.classList.add('hidden');
+            this.ui.menuInstructions?.classList.remove('hidden');
+        });
+        document.getElementById('btn-inst-back')?.addEventListener('click', () => {
+            this.ui.menuInstructions?.classList.add('hidden');
+            this.ui.menuMain?.classList.remove('hidden');
+        });
+        document.getElementById('btn-settings')?.addEventListener('click', () => {
+            this.ui.menuMain?.classList.add('hidden');
+            this.ui.menuSettings?.classList.remove('hidden');
+        });
+        document.getElementById('btn-set-back')?.addEventListener('click', () => {
+            this.ui.menuSettings?.classList.add('hidden');
+            this.ui.menuMain?.classList.remove('hidden');
+        });
+        this.ui.btnToggleMute?.addEventListener('click', () => {
+            const muted = this.audio.toggleMute();
+            this.ui.btnToggleMute.textContent = `Sound: ${muted ? 'OFF' : 'ON'}`;
+        });
+        this.ui.btnToggleMusic?.addEventListener('click', () => {
+            const on = this.audio.toggleMusic();
+            this.ui.btnToggleMusic.textContent = `Music: ${on ? 'ON' : 'OFF'}`;
+        });
+        document.getElementById('btn-reset-progress')?.addEventListener('click', () => {
+            this.levels.unlockedMaxIndex = 0;
+            this.levels.completedLevels.clear();
+            this.levels.bestScore = 0;
+            this.levels.levelBestScores = {};
+            this.levels.saveProgress();
+            this.score = 0;
+            this.weightManager.setFeedback('Progress reset');
+        });
+        this.ui.btnPause?.addEventListener('click', () => this.togglePause());
+        document.getElementById('btn-resume')?.addEventListener('click', () => this.togglePause());
+        document.getElementById('btn-restart')?.addEventListener('click', () => {
+            this.loadLevel(this.levels.currentIndex);
+            this._syncMenus();
+        });
+        document.getElementById('btn-pause-levels')?.addEventListener('click', () => {
+            this.showLevelSelect = true;
+            this._syncMenus();
+        });
+        document.getElementById('btn-main-menu')?.addEventListener('click', () => {
+            this.state = GAME_STATE.READY;
+            this._syncMenus();
+        });
+    }
+
+    togglePause() {
+        if (this.state === GAME_STATE.PLAYING) {
+            this.state = GAME_STATE.PAUSED;
+        } else if (this.state === GAME_STATE.PAUSED) {
+            this.state = GAME_STATE.PLAYING;
+        }
+        this._syncMenus();
+    }
+
+    _syncMenus() {
+        if (!this.ui) return;
+        const hideAll = () => {
+            this.ui.menuMain?.classList.add('hidden');
+            this.ui.menuPause?.classList.add('hidden');
+            this.ui.menuInstructions?.classList.add('hidden');
+            this.ui.menuSettings?.classList.add('hidden');
+        };
+        hideAll();
+        this.ui.btnPause?.classList.toggle('hidden', this.state !== GAME_STATE.PLAYING);
+        if (this.showLevelSelect) return;
+        if (this.state === GAME_STATE.READY) {
+            this.ui.menuMain?.classList.remove('hidden');
+        } else if (this.state === GAME_STATE.PAUSED) {
+            this.ui.menuPause?.classList.remove('hidden');
+        }
     }
 
     _handleCanvasClick(event) {
@@ -2787,6 +2884,9 @@ class GameEngine {
     }
 
     update(dt) {
+        if (this.input.wasPressed('Escape')) {
+            this.togglePause();
+        }
         if (this.input.wasPressed('KeyM')) {
             this.audio.toggleMute();
         }
@@ -2795,6 +2895,7 @@ class GameEngine {
         }
         if (this.input.wasPressed('KeyL')) {
             this.showLevelSelect = !this.showLevelSelect;
+            this._syncMenus();
         }
 
         if (this.showLevelSelect) return;

@@ -9,6 +9,55 @@
 <body>
   <main id="game-container" aria-label="Balance Beam Game">
     <canvas id="game-canvas"></canvas>
+
+    <div id="ui-overlay">
+      <button id="btn-pause" class="hud-btn hidden" type="button" aria-label="Pause Game">Pause (Esc)</button>
+
+      <section id="menu-main" class="menu-card">
+        <h1>BALANCE BEAM</h1>
+        <p class="subtitle">10-Level Physics Laboratory</p>
+        <div class="menu-actions">
+          <button id="btn-play" class="primary" type="button">Play</button>
+          <button id="btn-levels" type="button">Level Selection</button>
+          <button id="btn-instructions" type="button">Instructions</button>
+          <button id="btn-settings" type="button">Settings</button>
+        </div>
+      </section>
+
+      <section id="menu-pause" class="menu-card hidden">
+        <h2>PAUSED</h2>
+        <div class="menu-actions">
+          <button id="btn-resume" class="primary" type="button">Resume</button>
+          <button id="btn-restart" type="button">Restart Level</button>
+          <button id="btn-pause-levels" type="button">Level Selection</button>
+          <button id="btn-main-menu" type="button">Main Menu</button>
+        </div>
+      </section>
+
+      <section id="menu-instructions" class="menu-card hidden">
+        <h2>INSTRUCTIONS</h2>
+        <ul class="inst-list">
+          <li><strong>Drag / Tap:</strong> Pick up, position, and drop weights on the beam.</li>
+          <li><strong>Arrow Keys / A D:</strong> Shift selected weight left or right.</li>
+          <li><strong>Space / Enter:</strong> Place bench weight on beam, or drop beam weight.</li>
+          <li><strong>Tab:</strong> Cycle through unlocked weights.</li>
+          <li><strong>Goal:</strong> Balance net torque (τ = mass × g × distance) to 0 N·m.</li>
+        </ul>
+        <div class="menu-actions">
+          <button id="btn-inst-back" class="primary" type="button">Back</button>
+        </div>
+      </section>
+
+      <section id="menu-settings" class="menu-card hidden">
+        <h2>SETTINGS</h2>
+        <div class="menu-actions">
+          <button id="btn-toggle-mute" type="button">Sound: ON</button>
+          <button id="btn-toggle-music" type="button">Music: ON</button>
+          <button id="btn-reset-progress" class="danger" type="button">Reset Progress</button>
+          <button id="btn-set-back" class="primary" type="button">Back</button>
+        </div>
+      </section>
+    </div>
   </main>
 
   <script src="game.js" defer></script>
