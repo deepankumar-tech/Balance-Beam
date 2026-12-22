@@ -136,6 +136,16 @@ class CanvasManager {
         this.ctx.fillRect(0, 0, this.logicalWidth, this.logicalHeight);
     }
 
+    getLogicalPoint(clientX, clientY) {
+        const rect = this.canvas.getBoundingClientRect();
+        const scaleX = this.logicalWidth / rect.width;
+        const scaleY = this.logicalHeight / rect.height;
+        return {
+            x: (clientX - rect.left) * scaleX,
+            y: (clientY - rect.top) * scaleY,
+        };
+    }
+
     destroy() {
         window.removeEventListener('resize', this._onResize);
     }
@@ -199,7 +209,6 @@ class LabEnvironment {
         this._drawBeamShadow(ctx);
         this._drawPivot(ctx);
         this._drawWoodenBeam(ctx);
-        this._drawBenchWeights(ctx);
         this._drawVignette(ctx);
         this._drawHudHeader(ctx, state, totalLevels);
     }
@@ -699,6 +708,399 @@ class BeamPhysics {
 }
 
 /**
+ * Catalog of metallic weight types with distinct masses, dimensions, and finishes.
+ */
+const WEIGHT_TYPES = Object.freeze({
+    KG_1: {
+        key: 'KG_1',
+        mass: 1,
+        label: '1 kg',
+        width: 28,
+        height: 32,
+        colors: ['#e2e8f0', '#94a3b8', '#64748b', '#475569'],
+    },
+    KG_2: {
+        key: 'KG_2',
+        mass: 2,
+        label: '2 kg',
+        width: 34,
+        height: 40,
+        colors: ['#cbd5e1', '#64748b', '#334155', '#1e293b'],
+    },
+    KG_3: {
+        key: 'KG_3',
+        mass: 3,
+        label: '3 kg',
+        width: 38,
+        height: 44,
+        colors: ['#fed7aa', '#c2410c', '#9a3412', '#431407'],
+    },
+    KG_5: {
+        key: 'KG_5',
+        mass: 5,
+        label: '5 kg',
+        width: 44,
+        height: 50,
+        colors: ['#94a3b8', '#475569', '#1e293b', '#0f172a'],
+    },
+    KG_10: {
+        key: 'KG_10',
+        mass: 10,
+        label: '10 kg',
+        width: 52,
+        height: 56,
+        colors: ['#fef08a', '#ca8a04', '#854d0e', '#422006'],
+    },
+});
+
+/**
+ * Manages spawning, dragging, positioning, releasing, collision detection,
+ * and beam interaction for all metallic weights.
+ */
+class WeightManager {
+    constructor(canvasManager, environment, physics) {
+        this.canvasManager = canvasManager;
+        this.environment = environment;
+        this.physics = physics;
+
+        this.pixelsPerMeter =
+            this.environment.beamLength / this.physics.beamLengthMeters;
+        this.weights = [];
+        this.nextId = 1;
+        this.draggedWeight = null;
+        this.dragOffsetX = 0;
+        this.dragOffsetY = 0;
+
+        this._onPointerDown = this._handlePointerDown.bind(this);
+        this._onPointerMove = this._handlePointerMove.bind(this);
+        this._onPointerUp = this._handlePointerUp.bind(this);
+
+        const canvas = this.canvasManager.canvas;
+        canvas.addEventListener('pointerdown', this._onPointerDown);
+        window.addEventListener('pointermove', this._onPointerMove);
+        window.addEventListener('pointerup', this._onPointerUp);
+        window.addEventListener('pointercancel', this._onPointerUp);
+    }
+
+    clear() {
+        this.weights = [];
+        this.draggedWeight = null;
+        this.syncToPhysics();
+    }
+
+    spawnWeight(typeKey, x, y, options = {}) {
+        const spec = WEIGHT_TYPES[typeKey] || WEIGHT_TYPES.KG_2;
+        const weight = {
+            id: this.nextId++,
+            type: spec.key,
+            mass: spec.mass,
+            label: spec.label,
+            width: spec.width,
+            height: spec.height,
+            colors: spec.colors,
+            x,
+            y,
+            vx: 0,
+            vy: 0,
+            onBeam: Boolean(options.onBeam),
+            beamDistance: options.beamDistance ?? null,
+            locked: Boolean(options.locked),
+            isDragging: false,
+        };
+
+        if (weight.onBeam && weight.beamDistance !== null) {
+            this._snapToBeam(weight, weight.beamDistance);
+        }
+
+        this.weights.push(weight);
+        this.syncToPhysics();
+        return weight;
+    }
+
+    _handlePointerDown(event) {
+        const pt = this.canvasManager.getLogicalPoint(event.clientX, event.clientY);
+
+        // Hit-test from top-most weight down
+        for (let i = this.weights.length - 1; i >= 0; i--) {
+            const w = this.weights[i];
+            if (w.locked) continue;
+
+            const pos = this._getWorldCenter(w);
+            const halfW = w.width / 2 + 6;
+            const top = pos.y - w.height - 10;
+            const bottom = pos.y + 6;
+
+            if (
+                pt.x >= pos.x - halfW &&
+                pt.x <= pos.x + halfW &&
+                pt.y >= top &&
+                pt.y <= bottom
+            ) {
+                this.draggedWeight = w;
+                w.isDragging = true;
+                w.onBeam = false;
+                w.beamDistance = null;
+                w.vx = 0;
+                w.vy = 0;
+                w.x = pos.x;
+                w.y = pos.y;
+                this.dragOffsetX = pos.x - pt.x;
+                this.dragOffsetY = pos.y - pt.y;
+
+                // Bring dragged weight to front
+                this.weights.splice(i, 1);
+                this.weights.push(w);
+                this.syncToPhysics();
+                break;
+            }
+        }
+    }
+
+    _handlePointerMove(event) {
+        if (!this.draggedWeight) return;
+        const pt = this.canvasManager.getLogicalPoint(event.clientX, event.clientY);
+        const w = this.draggedWeight;
+
+        const halfW = w.width / 2;
+        w.x = Math.max(
+            halfW + 10,
+            Math.min(this.environment.width - halfW - 10, pt.x + this.dragOffsetX)
+        );
+        w.y = Math.max(
+            w.height + 16,
+            Math.min(this.environment.groundY, pt.y + this.dragOffsetY)
+        );
+    }
+
+    _handlePointerUp() {
+        if (!this.draggedWeight) return;
+        const w = this.draggedWeight;
+        w.isDragging = false;
+        this.draggedWeight = null;
+
+        // Check if released within beam drop zone
+        const local = this._worldToBeamLocal(w.x, w.y);
+        const halfBeam = this.environment.beamLength / 2 - w.width / 2 - 14;
+        if (
+            Math.abs(local.x) <= halfBeam &&
+            local.y >= -110 &&
+            local.y <= 30
+        ) {
+            const distanceMeters = this._resolveBeamOverlap(
+                w,
+                local.x / this.pixelsPerMeter
+            );
+            this._snapToBeam(w, distanceMeters);
+            this.syncToPhysics();
+        }
+    }
+
+    _snapToBeam(weight, distanceMeters) {
+        const maxDist =
+            (this.environment.beamLength / 2 - weight.width / 2 - 14) /
+            this.pixelsPerMeter;
+        weight.beamDistance = Math.max(-maxDist, Math.min(maxDist, distanceMeters));
+        weight.onBeam = true;
+        weight.vx = 0;
+        weight.vy = 0;
+    }
+
+    _resolveBeamOverlap(movingWeight, targetDistMeters) {
+        let dist = targetDistMeters;
+        const minGapMeters = 0.04;
+
+        for (const other of this.weights) {
+            if (other === movingWeight || !other.onBeam) continue;
+            const minSep =
+                (movingWeight.width + other.width) / (2 * this.pixelsPerMeter) +
+                minGapMeters;
+            const delta = dist - other.beamDistance;
+            if (Math.abs(delta) < minSep) {
+                dist = other.beamDistance + (delta >= 0 ? minSep : -minSep);
+            }
+        }
+        return dist;
+    }
+
+    _worldToBeamLocal(wx, wy) {
+        const dx = wx - this.environment.pivotX;
+        const dy = wy - this.environment.pivotY;
+        const cos = Math.cos(-this.physics.angle);
+        const sin = Math.sin(-this.physics.angle);
+        return {
+            x: dx * cos - dy * sin,
+            y: dx * sin + dy * cos,
+        };
+    }
+
+    _getWorldCenter(weight) {
+        if (weight.onBeam && weight.beamDistance !== null) {
+            const localX = weight.beamDistance * this.pixelsPerMeter;
+            const localY = -this.environment.beamThickness / 2;
+            const cos = Math.cos(this.physics.angle);
+            const sin = Math.sin(this.physics.angle);
+            return {
+                x: this.environment.pivotX + localX * cos - localY * sin,
+                y: this.environment.pivotY + localX * sin + localY * cos,
+            };
+        }
+        return { x: weight.x, y: weight.y };
+    }
+
+    update(dt) {
+        const gravityPx = this.physics.gravity * this.pixelsPerMeter;
+
+        for (const w of this.weights) {
+            if (w.isDragging || w.onBeam) continue;
+
+            // Apply gravity to airborne weights
+            if (w.y < this.environment.groundY) {
+                w.vy += gravityPx * dt;
+                w.y += w.vy * dt;
+
+                // Check collision with beam top surface while falling
+                const local = this._worldToBeamLocal(w.x, w.y);
+                const halfBeam = this.environment.beamLength / 2 - w.width / 2 - 14;
+                const beamTopY = -this.environment.beamThickness / 2;
+
+                if (
+                    w.vy > 0 &&
+                    Math.abs(local.x) <= halfBeam &&
+                    local.y >= beamTopY - 8 &&
+                    local.y <= beamTopY + 18
+                ) {
+                    const dist = this._resolveBeamOverlap(
+                        w,
+                        local.x / this.pixelsPerMeter
+                    );
+                    this._snapToBeam(w, dist);
+                    this.syncToPhysics();
+                    continue;
+                }
+
+                // Ground collision
+                if (w.y >= this.environment.groundY) {
+                    w.y = this.environment.groundY;
+                    w.vy = 0;
+                }
+            }
+        }
+    }
+
+    syncToPhysics() {
+        const beamMasses = this.weights
+            .filter((w) => w.onBeam && w.beamDistance !== null)
+            .map((w) => ({
+                id: w.id,
+                mass: w.mass,
+                distance: w.beamDistance,
+            }));
+        this.physics.setMasses(beamMasses);
+    }
+
+    render(ctx) {
+        // Draw placement guide if dragging over beam
+        if (this.draggedWeight) {
+            const local = this._worldToBeamLocal(
+                this.draggedWeight.x,
+                this.draggedWeight.y
+            );
+            const halfBeam =
+                this.environment.beamLength / 2 - this.draggedWeight.width / 2 - 14;
+            if (Math.abs(local.x) <= halfBeam && local.y >= -110 && local.y <= 30) {
+                ctx.save();
+                ctx.translate(this.environment.pivotX, this.environment.pivotY);
+                ctx.rotate(this.physics.angle);
+                ctx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(local.x, -this.environment.beamThickness / 2 - 10);
+                ctx.lineTo(local.x, -this.environment.beamThickness / 2);
+                ctx.stroke();
+                ctx.restore();
+            }
+        }
+
+        for (const w of this.weights) {
+            if (w.onBeam && w.beamDistance !== null) {
+                ctx.save();
+                ctx.translate(this.environment.pivotX, this.environment.pivotY);
+                ctx.rotate(this.physics.angle);
+                const localX = w.beamDistance * this.pixelsPerMeter;
+                const localY = -this.environment.beamThickness / 2;
+                this._drawWeightShape(ctx, localX, localY, w, false);
+                ctx.restore();
+            } else {
+                this._drawWeightShape(ctx, w.x, w.y, w, w.isDragging);
+            }
+        }
+    }
+
+    _drawWeightShape(ctx, cx, bottomY, w, isDragging) {
+        ctx.save();
+
+        // Contact or drop shadow
+        ctx.fillStyle = isDragging ? 'rgba(0, 0, 0, 0.25)' : 'rgba(0, 0, 0, 0.45)';
+        ctx.beginPath();
+        ctx.ellipse(cx, bottomY + 2, w.width * 0.56, 4.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Handle loop
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(cx, bottomY - w.height - 4, w.width * 0.22, Math.PI, 0);
+        ctx.stroke();
+
+        // Metallic body gradient
+        const metalGrad = ctx.createLinearGradient(
+            cx - w.width / 2,
+            bottomY - w.height,
+            cx + w.width / 2,
+            bottomY
+        );
+        metalGrad.addColorStop(0, w.colors[0]);
+        metalGrad.addColorStop(0.35, w.colors[1]);
+        metalGrad.addColorStop(0.8, w.colors[2]);
+        metalGrad.addColorStop(1, w.colors[3]);
+
+        ctx.fillStyle = metalGrad;
+        this.environment._roundRect(
+            ctx,
+            cx - w.width / 2,
+            bottomY - w.height,
+            w.width,
+            w.height,
+            6
+        );
+        ctx.fill();
+
+        ctx.strokeStyle = isDragging
+            ? 'rgba(56, 189, 248, 0.85)'
+            : 'rgba(241, 245, 249, 0.3)';
+        ctx.lineWidth = isDragging ? 2 : 1;
+        ctx.stroke();
+
+        // Engraved label
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = '700 11px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(w.label, cx, bottomY - w.height / 2 + 2);
+
+        ctx.restore();
+    }
+
+    destroy() {
+        const canvas = this.canvasManager.canvas;
+        canvas.removeEventListener('pointerdown', this._onPointerDown);
+        window.removeEventListener('pointermove', this._onPointerMove);
+        window.removeEventListener('pointerup', this._onPointerUp);
+        window.removeEventListener('pointercancel', this._onPointerUp);
+    }
+}
+
+/**
  * Core game engine managing the fixed-timestep loop and subsystems.
  */
 class GameEngine {
@@ -715,6 +1117,18 @@ class GameEngine {
             CONFIG.LOGICAL_WIDTH,
             CONFIG.LOGICAL_HEIGHT
         );
+        this.weightManager = new WeightManager(
+            this.canvasManager,
+            this.environment,
+            this.physics
+        );
+
+        // Spawn initial laboratory weights on the workbench
+        this.weightManager.spawnWeight('KG_1', 90, this.environment.groundY);
+        this.weightManager.spawnWeight('KG_2', 140, this.environment.groundY);
+        this.weightManager.spawnWeight('KG_3', 195, this.environment.groundY);
+        this.weightManager.spawnWeight('KG_5', 255, this.environment.groundY);
+        this.weightManager.spawnWeight('KG_10', 325, this.environment.groundY);
 
         this.state = GAME_STATE.READY;
         this.running = false;
@@ -760,16 +1174,19 @@ class GameEngine {
     }
 
         update(dt) {
+            this.weightManager.update(dt);
             this.physics.step(dt);
         }
 
         render(ctx) {
             this.environment.beamAngle = this.physics.angle;
             this.environment.render(ctx, this.state, this.levels.totalLevels);
+            this.weightManager.render(ctx);
         }
 
         destroy() {
             this.stop();
+            this.weightManager.destroy();
             this.input.destroy();
             this.canvasManager.destroy();
         }
