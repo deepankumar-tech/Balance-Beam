@@ -2368,6 +2368,7 @@ class GameEngine {
         this.accumulator = 0;
 
         this.showLevelSelect = false;
+        this.victoryParticles = [];
         this._onCanvasClick = this._handleCanvasClick.bind(this);
         this.canvasManager.canvas.addEventListener('click', this._onCanvasClick);
 
@@ -2425,6 +2426,7 @@ class GameEngine {
 
         this.blockerManager.setBlockers(level.blockers || []);
         this.fallingScheduler.setPattern(level.fallingPattern || []);
+        this.victoryParticles = [];
         this.pendulumManager.setPendulums(level.pendulums || []);
         this.rotatingPlatformManager.setPlatform(level.rotatingPlatform || null);
         this.windManager.setWind(level.windConfig || null);
@@ -2481,248 +2483,322 @@ class GameEngine {
         this.rafId = requestAnimationFrame(this._tick);
     }
 
-        update(dt) {
-            if (this.input.wasPressed('KeyL')) {
-                this.showLevelSelect = !this.showLevelSelect;
-            }
+    update(dt) {
+        if (this.input.wasPressed('KeyL')) {
+            this.showLevelSelect = !this.showLevelSelect;
+        }
 
-            if (this.showLevelSelect) return;
+        if (this.showLevelSelect) return;
 
-            if (this.input.wasPressed('KeyR')) {
-                this.loadLevel(this.levels.currentIndex);
+        if (this.input.wasPressed('KeyR')) {
+            this.loadLevel(this.levels.currentIndex);
+            return;
+        }
+
+        if (
+            this.state === GAME_STATE.LEVEL_COMPLETE &&
+            this.input.wasPressed('KeyN') &&
+            this.levels.hasNextLevel()
+        ) {
+            const nextLevel = this.levels.levels[this.levels.currentIndex + 1];
+            if (nextLevel && nextLevel.configured) {
+                this.loadLevel(this.levels.currentIndex + 1);
                 return;
             }
+        }
 
-            if (
-                this.state === GAME_STATE.LEVEL_COMPLETE &&
-                this.input.wasPressed('KeyN') &&
-                this.levels.hasNextLevel()
-            ) {
-                const nextLevel = this.levels.levels[this.levels.currentIndex + 1];
-                if (nextLevel && nextLevel.configured) {
-                    this.loadLevel(this.levels.currentIndex + 1);
-                    return;
+        if (this.state === GAME_STATE.LEVEL_COMPLETE && this.levels.currentIndex === 9) {
+            for (const p of this.victoryParticles) {
+                p.x += p.vx * dt;
+                p.y += p.vy * dt;
+                p.vy += 180 * dt;
+                if (p.y > CONFIG.LOGICAL_HEIGHT) {
+                    p.y = -10;
+                    p.vy = 40 + Math.random() * 80;
                 }
             }
+        }
 
-            if (this.state !== GAME_STATE.PLAYING) return;
+        if (this.state !== GAME_STATE.PLAYING) return;
 
-            if (Number.isFinite(this.levelTimer)) {
-                this.levelTimer = Math.max(0, this.levelTimer - dt);
-                if (this.levelTimer <= 0) {
-                    this.state = GAME_STATE.GAME_OVER;
-                    return;
-                }
-            }
-
-            this.physics.externalTorque = 0;
-            this.fallingScheduler.update(dt);
-            this.weightManager.update(dt, this.input);
-            this.blockerManager.update(dt);
-            this.pendulumManager.update(dt);
-            this.rotatingPlatformManager.update(dt);
-            this.windManager.update(dt);
-            this.physics.step(dt);
-            this.balanceMonitor.update(dt);
-
-            if (this.balanceMonitor.equilibriumAchieved) {
-                this.levels.markCompleted(this.levels.currentIndex);
-                this.state = GAME_STATE.LEVEL_COMPLETE;
-            } else if (this.balanceMonitor.failed) {
+        if (Number.isFinite(this.levelTimer)) {
+            this.levelTimer = Math.max(0, this.levelTimer - dt);
+            if (this.levelTimer <= 0) {
                 this.state = GAME_STATE.GAME_OVER;
+                return;
             }
         }
 
-        render(ctx) {
-            this.environment.beamAngle = this.physics.angle;
-            this.environment.render(ctx, this.state, this.levels.totalLevels);
-            this._renderPlacementBounds(ctx);
-            this.blockerManager.render(ctx);
-            this.pendulumManager.render(ctx);
-            this.rotatingPlatformManager.render(ctx);
-            this.windManager.render(ctx);
-            this.fallingScheduler.render(ctx);
-            this.weightManager.render(ctx);
-            this.balanceMonitor.render(ctx, CONFIG.LOGICAL_WIDTH);
-            this._renderLevelStatus(ctx);
-            this._renderLevelTutorial(ctx);
-            if (this.showLevelSelect) {
-                this._renderLevelSelectOverlay(ctx);
+        this.physics.externalTorque = 0;
+        this.fallingScheduler.update(dt);
+        this.weightManager.update(dt, this.input);
+        this.blockerManager.update(dt);
+        this.pendulumManager.update(dt);
+        this.rotatingPlatformManager.update(dt);
+        this.windManager.update(dt);
+        this.physics.step(dt);
+        this.balanceMonitor.update(dt);
+
+        if (this.balanceMonitor.equilibriumAchieved) {
+            this.levels.markCompleted(this.levels.currentIndex);
+            this.state = GAME_STATE.LEVEL_COMPLETE;
+            if (this.levels.currentIndex === 9) {
+                this._spawnVictoryParticles();
             }
-        }
-
-        _renderLevelSelectOverlay(ctx) {
-            ctx.save();
-            ctx.fillStyle = 'rgba(2, 6, 23, 0.86)';
-            ctx.fillRect(0, 0, CONFIG.LOGICAL_WIDTH, CONFIG.LOGICAL_HEIGHT);
-
-            ctx.fillStyle = '#f8fafc';
-            ctx.font = '700 24px system-ui, sans-serif';
-            ctx.textAlign = 'center';
-            ctx.fillText('SELECT LEVEL (Press L to close)', CONFIG.LOGICAL_WIDTH / 2, 150);
-
-            const cols = 5;
-            const cardW = 190;
-            const cardH = 100;
-            const gap = 20;
-            const startX = (CONFIG.LOGICAL_WIDTH - (cols * cardW + (cols - 1) * gap)) / 2;
-            const startY = 210;
-
-            for (let i = 0; i < this.levels.totalLevels; i++) {
-                const lvl = this.levels.levels[i];
-                const unlocked = this.levels.isUnlocked(i);
-                const completed = this.levels.isCompleted(i);
-                const isCurrent = i === this.levels.currentIndex;
-
-                const col = i % cols;
-                const row = Math.floor(i / cols);
-                const x = startX + col * (cardW + gap);
-                const y = startY + row * (cardH + gap);
-
-                ctx.fillStyle = unlocked ? 'rgba(30, 41, 59, 0.95)' : 'rgba(15, 23, 42, 0.75)';
-                ctx.strokeStyle = isCurrent
-                    ? '#38bdf8'
-                    : completed
-                        ? '#10b981'
-                        : unlocked
-                            ? '#64748b'
-                            : '#334155';
-                ctx.lineWidth = isCurrent ? 2.5 : 1.5;
-                this.environment._roundRect(ctx, x, y, cardW, cardH, 10);
-                ctx.fill();
-                ctx.stroke();
-
-                ctx.fillStyle = unlocked ? '#f8fafc' : '#64748b';
-                ctx.font = '700 16px system-ui, sans-serif';
-                ctx.textAlign = 'left';
-                ctx.fillText(`Level ${lvl.id}`, x + 14, y + 26);
-
-                ctx.font = '500 12px system-ui, sans-serif';
-                ctx.fillStyle = unlocked ? '#cbd5e1' : '#475569';
-                ctx.fillText(lvl.name, x + 14, y + 50);
-
-                ctx.font = '700 11px monospace';
-                ctx.fillStyle = completed ? '#34d399' : unlocked ? '#38bdf8' : '#64748b';
-                ctx.fillText(
-                    completed ? 'COMPLETED' : unlocked ? 'UNLOCKED' : 'LOCKED',
-                    x + 14,
-                    y + 78
-                );
-            }
-            ctx.restore();
-        }
-
-        _renderPlacementBounds(ctx) {
-            const limit = this.weightManager.maxPlacementMeters;
-            if (limit === null) return;
-
-            const limitPx = limit * this.weightManager.pixelsPerMeter;
-            const halfBeam = this.environment.beamLength / 2;
-            const halfH = this.environment.beamThickness / 2;
-
-            ctx.save();
-            ctx.translate(this.environment.pivotX, this.environment.pivotY);
-            ctx.rotate(this.physics.angle);
-
-            ctx.fillStyle = 'rgba(239, 68, 68, 0.32)';
-            ctx.fillRect(-halfBeam + 14, -halfH, halfBeam - 14 - limitPx, this.environment.beamThickness);
-            ctx.fillRect(limitPx, -halfH, halfBeam - 14 - limitPx, this.environment.beamThickness);
-
-            ctx.strokeStyle = 'rgba(248, 113, 113, 0.85)';
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.moveTo(-limitPx, -halfH - 6);
-            ctx.lineTo(-limitPx, halfH + 6);
-            ctx.moveTo(limitPx, -halfH - 6);
-            ctx.lineTo(limitPx, halfH + 6);
-            ctx.stroke();
-
-            ctx.restore();
-        }
-
-        _renderLevelStatus(ctx) {
-            const level = this.levels.getCurrentLevel();
-            ctx.save();
-            ctx.fillStyle = 'rgba(226, 232, 240, 0.9)';
-            ctx.font = '600 13px system-ui, sans-serif';
-            ctx.textAlign = 'right';
-            ctx.textBaseline = 'top';
-            ctx.fillText(
-                `LEVEL ${level.id}: ${level.name.toUpperCase()}  [${level.difficulty}]`,
-                CONFIG.LOGICAL_WIDTH - 24,
-                22
-            );
-
-            if (Number.isFinite(this.levelTimer)) {
-                ctx.fillStyle = this.levelTimer <= 10 ? '#f87171' : '#94a3b8';
-                ctx.font = '600 13px monospace';
-                ctx.fillText(
-                    `TIME: ${this.levelTimer.toFixed(1)}s`,
-                    CONFIG.LOGICAL_WIDTH - 24,
-                    42
-                );
-            }
-            ctx.restore();
-        }
-
-        _renderLevelTutorial(ctx) {
-            const level = this.levels.getCurrentLevel();
-            if (level.id !== 1) return;
-
-            const hasBeamWeight = this.weightManager.weights.some((w) => w.onBeam);
-            let message = '';
-            if (this.state === GAME_STATE.LEVEL_COMPLETE) {
-                message =
-                    'Level 1 Complete! Net torque τ = mass × g × distance = 0 when balanced. Press R to replay.';
-            } else if (!hasBeamWeight) {
-                message =
-                    'Level 1: Drag the 2 kg weight onto the beam (or press Space) to see how distance creates torque.';
-            } else if (!this.physics.isBalanced()) {
-                message =
-                    'Slide the weight toward the center pivot (0.00 m) so net torque approaches 0 N·m.';
-            } else {
-                message =
-                    'Hold the beam level for 2.0 seconds to complete Level 1!';
-            }
-
-            ctx.save();
-            ctx.font = '500 13px system-ui, sans-serif';
-            const boxW = Math.min(720, ctx.measureText(message).width + 36);
-            const x = (CONFIG.LOGICAL_WIDTH - boxW) / 2;
-            const y = 114;
-
-            ctx.fillStyle =
-                this.state === GAME_STATE.LEVEL_COMPLETE
-                    ? 'rgba(6, 78, 59, 0.85)'
-                    : 'rgba(15, 23, 42, 0.82)';
-            ctx.strokeStyle =
-                this.state === GAME_STATE.LEVEL_COMPLETE
-                    ? 'rgba(52, 211, 153, 0.7)'
-                    : 'rgba(56, 189, 248, 0.45)';
-            ctx.lineWidth = 1.2;
-            this.environment._roundRect(ctx, x, y, boxW, 34, 8);
-            ctx.fill();
-            ctx.stroke();
-
-            ctx.fillStyle = '#e2e8f0';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(message, CONFIG.LOGICAL_WIDTH / 2, y + 17);
-            ctx.restore();
-        }
-
-        destroy() {
-            this.stop();
-            this.canvasManager.canvas.removeEventListener('click', this._onCanvasClick);
-            this.weightManager.destroy();
-            this.input.destroy();
-            this.canvasManager.destroy();
+        } else if (this.balanceMonitor.failed) {
+            this.state = GAME_STATE.GAME_OVER;
         }
     }
 
+    render(ctx) {
+        this.environment.beamAngle = this.physics.angle;
+        this.environment.render(ctx, this.state, this.levels.totalLevels);
+        this._renderPlacementBounds(ctx);
+        this.blockerManager.render(ctx);
+        this.pendulumManager.render(ctx);
+        this.rotatingPlatformManager.render(ctx);
+        this.windManager.render(ctx);
+        this.fallingScheduler.render(ctx);
+        this.weightManager.render(ctx);
+        this.balanceMonitor.render(ctx, CONFIG.LOGICAL_WIDTH);
+        this._renderLevelStatus(ctx);
+        this._renderLevelTutorial(ctx);
+        if (this.state === GAME_STATE.LEVEL_COMPLETE && this.levels.currentIndex === 9) {
+            this._renderChampionshipVictory(ctx);
+        }
+        if (this.showLevelSelect) {
+            this._renderLevelSelectOverlay(ctx);
+        }
+    }
+
+    _spawnVictoryParticles() {
+        const colors = ['#fbbf24', '#38bdf8', '#34d399', '#f472b6', '#a78bfa'];
+        this.victoryParticles = Array.from({ length: 70 }, () => ({
+            x: Math.random() * CONFIG.LOGICAL_WIDTH,
+            y: Math.random() * -300,
+            vx: (Math.random() - 0.5) * 140,
+            vy: 60 + Math.random() * 140,
+            size: 4 + Math.random() * 5,
+            color: colors[Math.floor(Math.random() * colors.length)],
+        }));
+    }
+
+    _renderChampionshipVictory(ctx) {
+        ctx.save();
+        for (const p of this.victoryParticles) {
+            ctx.fillStyle = p.color;
+            ctx.fillRect(p.x, p.y, p.size, p.size);
+        }
+
+        ctx.fillStyle = 'rgba(2, 6, 23, 0.78)';
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 2.5;
+        const boxW = 540;
+        const boxH = 190;
+        const x = (CONFIG.LOGICAL_WIDTH - boxW) / 2;
+        const y = (CONFIG.LOGICAL_HEIGHT - boxH) / 2 - 20;
+        this.environment._roundRect(ctx, x, y, boxW, boxH, 14);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#fbbf24';
+        ctx.font = '800 26px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('MASTER OF BALANCE!', CONFIG.LOGICAL_WIDTH / 2, y + 54);
+
+        ctx.fillStyle = '#e2e8f0';
+        ctx.font = '500 15px system-ui, sans-serif';
+        ctx.fillText(
+            'Championship Complete — All 10 Physics Levels Mastered',
+            CONFIG.LOGICAL_WIDTH / 2,
+            y + 98
+        );
+
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '500 13px monospace';
+        ctx.fillText(
+            'Press R to Replay  |  Press L for Level Select',
+            CONFIG.LOGICAL_WIDTH / 2,
+            y + 144
+        );
+        ctx.restore();
+    }
+
+    _renderLevelSelectOverlay(ctx) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(2, 6, 23, 0.86)';
+        ctx.fillRect(0, 0, CONFIG.LOGICAL_WIDTH, CONFIG.LOGICAL_HEIGHT);
+
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = '700 24px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('SELECT LEVEL (Press L to close)', CONFIG.LOGICAL_WIDTH / 2, 150);
+
+        const cols = 5;
+        const cardW = 190;
+        const cardH = 100;
+        const gap = 20;
+        const startX = (CONFIG.LOGICAL_WIDTH - (cols * cardW + (cols - 1) * gap)) / 2;
+        const startY = 210;
+
+        for (let i = 0; i < this.levels.totalLevels; i++) {
+            const lvl = this.levels.levels[i];
+            const unlocked = this.levels.isUnlocked(i);
+            const completed = this.levels.isCompleted(i);
+            const isCurrent = i === this.levels.currentIndex;
+
+            const col = i % cols;
+            const row = Math.floor(i / cols);
+            const x = startX + col * (cardW + gap);
+            const y = startY + row * (cardH + gap);
+
+            ctx.fillStyle = unlocked ? 'rgba(30, 41, 59, 0.95)' : 'rgba(15, 23, 42, 0.75)';
+            ctx.strokeStyle = isCurrent
+                ? '#38bdf8'
+                : completed
+                    ? '#10b981'
+                    : unlocked
+                        ? '#64748b'
+                        : '#334155';
+            ctx.lineWidth = isCurrent ? 2.5 : 1.5;
+            this.environment._roundRect(ctx, x, y, cardW, cardH, 10);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = unlocked ? '#f8fafc' : '#64748b';
+            ctx.font = '700 16px system-ui, sans-serif';
+            ctx.textAlign = 'left';
+            ctx.fillText(`Level ${lvl.id}`, x + 14, y + 26);
+
+            ctx.font = '500 12px system-ui, sans-serif';
+            ctx.fillStyle = unlocked ? '#cbd5e1' : '#475569';
+            ctx.fillText(lvl.name, x + 14, y + 50);
+
+            ctx.font = '700 11px monospace';
+            ctx.fillStyle = completed ? '#34d399' : unlocked ? '#38bdf8' : '#64748b';
+            ctx.fillText(
+                completed ? 'COMPLETED' : unlocked ? 'UNLOCKED' : 'LOCKED',
+                x + 14,
+                y + 78
+            );
+        }
+        ctx.restore();
+    }
+
+    _renderPlacementBounds(ctx) {
+        const limit = this.weightManager.maxPlacementMeters;
+        if (limit === null) return;
+
+        const limitPx = limit * this.weightManager.pixelsPerMeter;
+        const halfBeam = this.environment.beamLength / 2;
+        const halfH = this.environment.beamThickness / 2;
+
+        ctx.save();
+        ctx.translate(this.environment.pivotX, this.environment.pivotY);
+        ctx.rotate(this.physics.angle);
+
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.32)';
+        ctx.fillRect(-halfBeam + 14, -halfH, halfBeam - 14 - limitPx, this.environment.beamThickness);
+        ctx.fillRect(limitPx, -halfH, halfBeam - 14 - limitPx, this.environment.beamThickness);
+
+        ctx.strokeStyle = 'rgba(248, 113, 113, 0.85)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-limitPx, -halfH - 6);
+        ctx.lineTo(-limitPx, halfH + 6);
+        ctx.moveTo(limitPx, -halfH - 6);
+        ctx.lineTo(limitPx, halfH + 6);
+        ctx.stroke();
+
+        ctx.restore();
+    }
+
+    _renderLevelStatus(ctx) {
+        const level = this.levels.getCurrentLevel();
+        ctx.save();
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.9)';
+        ctx.font = '600 13px system-ui, sans-serif';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'top';
+        ctx.fillText(
+            `LEVEL ${level.id}: ${level.name.toUpperCase()}  [${level.difficulty}]`,
+            CONFIG.LOGICAL_WIDTH - 24,
+            22
+        );
+
+        if (Number.isFinite(this.levelTimer)) {
+            ctx.fillStyle = this.levelTimer <= 10 ? '#f87171' : '#94a3b8';
+            ctx.font = '600 13px monospace';
+            ctx.fillText(
+                `TIME: ${this.levelTimer.toFixed(1)}s`,
+                CONFIG.LOGICAL_WIDTH - 24,
+                42
+            );
+        }
+        ctx.restore();
+    }
+
+    _renderLevelTutorial(ctx) {
+        const level = this.levels.getCurrentLevel();
+        if (level.id !== 1) return;
+
+        const hasBeamWeight = this.weightManager.weights.some((w) => w.onBeam);
+        let message = '';
+        if (this.state === GAME_STATE.LEVEL_COMPLETE) {
+            message =
+                'Level 1 Complete! Net torque τ = mass × g × distance = 0 when balanced. Press R to replay.';
+        } else if (!hasBeamWeight) {
+            message =
+                'Level 1: Drag the 2 kg weight onto the beam (or press Space) to see how distance creates torque.';
+        } else if (!this.physics.isBalanced()) {
+            message =
+                'Slide the weight toward the center pivot (0.00 m) so net torque approaches 0 N·m.';
+        } else {
+            message =
+                'Hold the beam level for 2.0 seconds to complete Level 1!';
+        }
+
+        ctx.save();
+        ctx.font = '500 13px system-ui, sans-serif';
+        const boxW = Math.min(720, ctx.measureText(message).width + 36);
+        const x = (CONFIG.LOGICAL_WIDTH - boxW) / 2;
+        const y = 114;
+
+        ctx.fillStyle =
+            this.state === GAME_STATE.LEVEL_COMPLETE
+                ? 'rgba(6, 78, 59, 0.85)'
+                : 'rgba(15, 23, 42, 0.82)';
+        ctx.strokeStyle =
+            this.state === GAME_STATE.LEVEL_COMPLETE
+                ? 'rgba(52, 211, 153, 0.7)'
+                : 'rgba(56, 189, 248, 0.45)';
+        ctx.lineWidth = 1.2;
+        this.environment._roundRect(ctx, x, y, boxW, 34, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#e2e8f0';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(message, CONFIG.LOGICAL_WIDTH / 2, y + 17);
+        ctx.restore();
+    }
+
+    destroy() {
+        this.stop();
+        this.canvasManager.canvas.removeEventListener('click', this._onCanvasClick);
+        this.weightManager.destroy();
+        this.input.destroy();
+        this.canvasManager.destroy();
+    }
+}
+
 window.addEventListener('DOMContentLoaded', () => {
     const canvas = document.getElementById('game-canvas');
-    if (!canvas) {
+    if (!canvas) {Phase 18 – Level 10: Master of Balance
+    Create the final championship level.Combine all previously introduced physics mechanics.Introduce multiple obstacles, complex weight combinations and strict equilibrium requirements.Add an exciting final victory animation and championship completion screen.
+
+
         throw new Error('Game canvas element #game-canvas not found.');
     }
 
