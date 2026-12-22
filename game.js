@@ -428,6 +428,110 @@ class LevelRegistry {
                 { delay: 8.5, type: 'KG_3', x: 520 },
             ],
         };
+
+        // Level 10: Grand Equilibrium — final mastery challenge
+        this.levels[9] = {
+            id: 10,
+            name: 'Grand Equilibrium',
+            configured: true,
+            holdDuration: 3.5,
+            criticalLimitDuration: 2.5,
+            timeLimit: 90,
+            usableHalfSpanMeters: 1.55,
+            equilibriumAngleThreshold: 0.010,
+            equilibriumTorqueThreshold: 0.12,
+            lockedWeights: [{ type: 'KG_10', beamDistance: -1.10 }],
+            movableWeights: [
+                { type: 'KG_5', x: 130, y: 600 },
+                { type: 'KG_3', x: 195, y: 600 },
+                { type: 'KG_2', x: 255, y: 600 },
+            ],
+            blockers: [
+                {
+                    path: 'horizontal',
+                    x: 820,
+                    y: 385,
+                    min: 710,
+                    max: 950,
+                    speed: 135,
+                    width: 44,
+                    height: 26,
+                },
+            ],
+            pendulums: [
+                {
+                    pivotX: 480,
+                    pivotY: 110,
+                    length: 250,
+                    amplitude: 0.46,
+                    frequency: 2.4,
+                    phase: 0.5,
+                    bobRadius: 18,
+                },
+            ],
+            windConfig: {
+                baseStrength: 0.6,
+                gustAmplitude: 2.2,
+                frequency: 0.8,
+            },
+        };
+
+        this.storageKey = 'balance_beam_progression_v1';
+        this.unlockedMaxIndex = 0;
+        this.completedLevels = new Set();
+        this.loadProgress();
+    }
+
+    loadProgress() {
+        try {
+            const raw = localStorage.getItem(this.storageKey);
+            if (!raw) return;
+            const data = JSON.parse(raw);
+            if (typeof data.unlockedMaxIndex === 'number') {
+                this.unlockedMaxIndex = Math.max(
+                    0,
+                    Math.min(this.totalLevels - 1, data.unlockedMaxIndex)
+                );
+            }
+            if (Array.isArray(data.completedLevels)) {
+                this.completedLevels = new Set(data.completedLevels);
+            }
+        } catch {
+            // Ignore storage errors
+        }
+    }
+
+    saveProgress() {
+        try {
+            localStorage.setItem(
+                this.storageKey,
+                JSON.stringify({
+                    unlockedMaxIndex: this.unlockedMaxIndex,
+                    completedLevels: Array.from(this.completedLevels),
+                })
+            );
+        } catch {
+            // Ignore storage errors
+        }
+    }
+
+    isUnlocked(index) {
+        return index >= 0 && index < this.totalLevels && index <= this.unlockedMaxIndex;
+    }
+
+    isCompleted(index) {
+        const lvl = this.levels[index];
+        return lvl ? this.completedLevels.has(lvl.id) : false;
+    }
+
+    markCompleted(index) {
+        const lvl = this.levels[index];
+        if (!lvl) return;
+        this.completedLevels.add(lvl.id);
+        if (index + 1 < this.totalLevels && index + 1 > this.unlockedMaxIndex) {
+            this.unlockedMaxIndex = index + 1;
+        }
+        this.saveProgress();
     }
 
     getCurrentLevel() {
@@ -435,7 +539,7 @@ class LevelRegistry {
     }
 
     setLevel(index) {
-        if (index >= 0 && index < this.totalLevels) {
+        if (this.isUnlocked(index)) {
             this.currentIndex = index;
             return true;
         }
@@ -2244,8 +2348,41 @@ class GameEngine {
         this.lastTimestamp = 0;
         this.accumulator = 0;
 
+        this.showLevelSelect = false;
+        this._onCanvasClick = this._handleCanvasClick.bind(this);
+        this.canvasManager.canvas.addEventListener('click', this._onCanvasClick);
+
         this._tick = this._loop.bind(this);
         this.loadLevel(0);
+    }
+
+    _handleCanvasClick(event) {
+        if (!this.showLevelSelect) return;
+        const pt = this.canvasManager.getLogicalPoint(event.clientX, event.clientY);
+
+        const cols = 5;
+        const cardW = 190;
+        const cardH = 100;
+        const gap = 20;
+        const startX = (CONFIG.LOGICAL_WIDTH - (cols * cardW + (cols - 1) * gap)) / 2;
+        const startY = 210;
+
+        for (let i = 0; i < this.levels.totalLevels; i++) {
+            const col = i % cols;
+            const row = Math.floor(i / cols);
+            const x = startX + col * (cardW + gap);
+            const y = startY + row * (cardH + gap);
+
+            if (pt.x >= x && pt.x <= x + cardW && pt.y >= y && pt.y <= y + cardH) {
+                if (this.levels.isUnlocked(i)) {
+                    this.showLevelSelect = false;
+                    this.loadLevel(i);
+                } else {
+                    this.weightManager.setFeedback('Complete previous level to unlock!');
+                }
+                break;
+            }
+        }
     }
 
     loadLevel(index) {
@@ -2326,6 +2463,12 @@ class GameEngine {
     }
 
         update(dt) {
+            if (this.input.wasPressed('KeyL')) {
+                this.showLevelSelect = !this.showLevelSelect;
+            }
+
+            if (this.showLevelSelect) return;
+
             if (this.input.wasPressed('KeyR')) {
                 this.loadLevel(this.levels.currentIndex);
                 return;
@@ -2364,6 +2507,7 @@ class GameEngine {
             this.balanceMonitor.update(dt);
 
             if (this.balanceMonitor.equilibriumAchieved) {
+                this.levels.markCompleted(this.levels.currentIndex);
                 this.state = GAME_STATE.LEVEL_COMPLETE;
             } else if (this.balanceMonitor.failed) {
                 this.state = GAME_STATE.GAME_OVER;
@@ -2383,6 +2527,70 @@ class GameEngine {
             this.balanceMonitor.render(ctx, CONFIG.LOGICAL_WIDTH);
             this._renderLevelStatus(ctx);
             this._renderLevelTutorial(ctx);
+            if (this.showLevelSelect) {
+                this._renderLevelSelectOverlay(ctx);
+            }
+        }
+
+        _renderLevelSelectOverlay(ctx) {
+            ctx.save();
+            ctx.fillStyle = 'rgba(2, 6, 23, 0.86)';
+            ctx.fillRect(0, 0, CONFIG.LOGICAL_WIDTH, CONFIG.LOGICAL_HEIGHT);
+
+            ctx.fillStyle = '#f8fafc';
+            ctx.font = '700 24px system-ui, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('SELECT LEVEL (Press L to close)', CONFIG.LOGICAL_WIDTH / 2, 150);
+
+            const cols = 5;
+            const cardW = 190;
+            const cardH = 100;
+            const gap = 20;
+            const startX = (CONFIG.LOGICAL_WIDTH - (cols * cardW + (cols - 1) * gap)) / 2;
+            const startY = 210;
+
+            for (let i = 0; i < this.levels.totalLevels; i++) {
+                const lvl = this.levels.levels[i];
+                const unlocked = this.levels.isUnlocked(i);
+                const completed = this.levels.isCompleted(i);
+                const isCurrent = i === this.levels.currentIndex;
+
+                const col = i % cols;
+                const row = Math.floor(i / cols);
+                const x = startX + col * (cardW + gap);
+                const y = startY + row * (cardH + gap);
+
+                ctx.fillStyle = unlocked ? 'rgba(30, 41, 59, 0.95)' : 'rgba(15, 23, 42, 0.75)';
+                ctx.strokeStyle = isCurrent
+                    ? '#38bdf8'
+                    : completed
+                        ? '#10b981'
+                        : unlocked
+                            ? '#64748b'
+                            : '#334155';
+                ctx.lineWidth = isCurrent ? 2.5 : 1.5;
+                this.environment._roundRect(ctx, x, y, cardW, cardH, 10);
+                ctx.fill();
+                ctx.stroke();
+
+                ctx.fillStyle = unlocked ? '#f8fafc' : '#64748b';
+                ctx.font = '700 16px system-ui, sans-serif';
+                ctx.textAlign = 'left';
+                ctx.fillText(`Level ${lvl.id}`, x + 14, y + 26);
+
+                ctx.font = '500 12px system-ui, sans-serif';
+                ctx.fillStyle = unlocked ? '#cbd5e1' : '#475569';
+                ctx.fillText(lvl.name, x + 14, y + 50);
+
+                ctx.font = '700 11px monospace';
+                ctx.fillStyle = completed ? '#34d399' : unlocked ? '#38bdf8' : '#64748b';
+                ctx.fillText(
+                    completed ? 'COMPLETED' : unlocked ? 'UNLOCKED' : 'LOCKED',
+                    x + 14,
+                    y + 78
+                );
+            }
+            ctx.restore();
         }
 
         _renderPlacementBounds(ctx) {
@@ -2486,6 +2694,7 @@ class GameEngine {
 
         destroy() {
             this.stop();
+            this.canvasManager.canvas.removeEventListener('click', this._onCanvasClick);
             this.weightManager.destroy();
             this.input.destroy();
             this.canvasManager.destroy();
