@@ -264,6 +264,44 @@ class LevelRegistry {
                 { delay: 13.5, type: 'KG_2', x: 440 },
             ],
         };
+
+        // Level 5: Pendulum Challenge — swinging pendulum obstacles
+        this.levels[4] = {
+            id: 5,
+            name: 'Pendulum Challenge',
+            configured: true,
+            holdDuration: 2.5,
+            criticalLimitDuration: 3.0,
+            timeLimit: 65,
+            usableHalfSpanMeters: null,
+            equilibriumAngleThreshold: 0.012,
+            equilibriumTorqueThreshold: 0.12,
+            lockedWeights: [{ type: 'KG_5', beamDistance: -1.15 }],
+            movableWeights: [
+                { type: 'KG_3', x: 140, y: 600 },
+                { type: 'KG_2', x: 205, y: 600 },
+            ],
+            pendulums: [
+                {
+                    pivotX: 810,
+                    pivotY: 120,
+                    length: 280,
+                    amplitude: 0.52,
+                    frequency: 2.2,
+                    phase: 0,
+                    bobRadius: 20,
+                },
+                {
+                    pivotX: 490,
+                    pivotY: 110,
+                    length: 250,
+                    amplitude: 0.45,
+                    frequency: 2.7,
+                    phase: 1.5,
+                    bobRadius: 18,
+                },
+            ],
+        };
     }
 
     getCurrentLevel() {
@@ -1724,6 +1762,144 @@ class FallingWeightScheduler {
 }
 
 /**
+ * Manages swinging pendulum obstacles with configurable amplitude, frequency,
+ * warning arcs, and circle-vs-AABB collision detection against weights.
+ */
+class PendulumManager {
+    constructor(weightManager) {
+        this.weightManager = weightManager;
+        this.pendulums = [];
+        this.elapsed = 0;
+    }
+
+    setPendulums(configs = []) {
+        this.elapsed = 0;
+        this.pendulums = configs.map((cfg) => ({
+            pivotX: cfg.pivotX,
+            pivotY: cfg.pivotY,
+            length: cfg.length ?? 260,
+            amplitude: cfg.amplitude ?? 0.5,
+            frequency: cfg.frequency ?? 2.2,
+            phase: cfg.phase ?? 0,
+            bobRadius: cfg.bobRadius ?? 20,
+            angle: 0,
+            bobX: cfg.pivotX,
+            bobY: cfg.pivotY + (cfg.length ?? 260),
+        }));
+    }
+
+    update(dt) {
+        if (this.pendulums.length === 0) return;
+        this.elapsed += dt;
+
+        for (const p of this.pendulums) {
+            p.angle = p.amplitude * Math.sin(p.frequency * this.elapsed + p.phase);
+            p.bobX = p.pivotX + Math.sin(p.angle) * p.length;
+            p.bobY = p.pivotY + Math.cos(p.angle) * p.length;
+        }
+
+        this._checkCollisions();
+    }
+
+    _checkCollisions() {
+        for (const p of this.pendulums) {
+            for (const w of this.weightManager.weights) {
+                if (w.locked) continue;
+
+                const pos = this.weightManager._getWorldCenter(w);
+                const wLeft = pos.x - w.width / 2;
+                const wRight = pos.x + w.width / 2;
+                const wTop = pos.y - w.height;
+                const wBottom = pos.y;
+
+                const closestX = Math.max(wLeft, Math.min(p.bobX, wRight));
+                const closestY = Math.max(wTop, Math.min(p.bobY, wBottom));
+                const dx = p.bobX - closestX;
+                const dy = p.bobY - closestY;
+
+                if (dx * dx + dy * dy <= p.bobRadius * p.bobRadius) {
+                    if (w.isDragging) {
+                        w.isDragging = false;
+                        if (this.weightManager.draggedWeight === w) {
+                            this.weightManager.draggedWeight = null;
+                        }
+                    }
+                    if (w.onBeam) {
+                        w.onBeam = false;
+                        w.beamDistance = null;
+                        w.x = pos.x;
+                        w.y = pos.y;
+                        this.weightManager.syncToPhysics();
+                    }
+                    w.vy = 140;
+                    w.x += p.bobX < pos.x ? 26 : -26;
+                    this.weightManager.setFeedback('Hit by swinging pendulum!');
+                }
+            }
+        }
+    }
+
+    render(ctx) {
+        for (const p of this.pendulums) {
+            ctx.save();
+
+            // Swing arc warning indicator
+            ctx.strokeStyle = 'rgba(248, 113, 113, 0.22)';
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash([5, 5]);
+            ctx.beginPath();
+            ctx.arc(
+                p.pivotX,
+                p.pivotY,
+                p.length,
+                Math.PI / 2 - p.amplitude,
+                Math.PI / 2 + p.amplitude
+            );
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Rod
+            ctx.strokeStyle = '#64748b';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(p.pivotX, p.pivotY);
+            ctx.lineTo(p.bobX, p.bobY);
+            ctx.stroke();
+
+            // Pivot anchor
+            ctx.fillStyle = '#94a3b8';
+            ctx.beginPath();
+            ctx.arc(p.pivotX, p.pivotY, 5, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Pendulum bob
+            const bobGrad = ctx.createRadialGradient(
+                p.bobX - 5,
+                p.bobY - 5,
+                2,
+                p.bobX,
+                p.bobY,
+                p.bobRadius
+            );
+            bobGrad.addColorStop(0, '#fca5a5');
+            bobGrad.addColorStop(0.5, '#b91c1c');
+            bobGrad.addColorStop(1, '#450a0a');
+
+            ctx.fillStyle = bobGrad;
+            ctx.beginPath();
+            ctx.arc(p.bobX, p.bobY, p.bobRadius, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.strokeStyle = 'rgba(254, 202, 202, 0.65)';
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+
+            ctx.restore();
+        }
+    }
+}
+
+/**
  * Core game engine managing the fixed-timestep loop and subsystems.
  */
 class GameEngine {
@@ -1754,6 +1930,7 @@ class GameEngine {
             this.weightManager
         );
         this.fallingScheduler = new FallingWeightScheduler(this.weightManager);
+        this.pendulumManager = new PendulumManager(this.weightManager);
 
         this.state = GAME_STATE.READY;
         this.running = false;
@@ -1786,6 +1963,7 @@ class GameEngine {
 
         this.blockerManager.setBlockers(level.blockers || []);
         this.fallingScheduler.setPattern(level.fallingPattern || []);
+        this.pendulumManager.setPendulums(level.pendulums || []);
 
         for (const lw of level.lockedWeights || []) {
             this.weightManager.spawnWeight(lw.type, 0, 0, {
@@ -1870,6 +2048,7 @@ class GameEngine {
             this.fallingScheduler.update(dt);
             this.weightManager.update(dt, this.input);
             this.blockerManager.update(dt);
+            this.pendulumManager.update(dt);
             this.physics.step(dt);
             this.balanceMonitor.update(dt);
 
@@ -1885,6 +2064,7 @@ class GameEngine {
             this.environment.render(ctx, this.state, this.levels.totalLevels);
             this._renderPlacementBounds(ctx);
             this.blockerManager.render(ctx);
+            this.pendulumManager.render(ctx);
             this.fallingScheduler.render(ctx);
             this.weightManager.render(ctx);
             this.balanceMonitor.render(ctx, CONFIG.LOGICAL_WIDTH);
