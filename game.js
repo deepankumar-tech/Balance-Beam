@@ -174,6 +174,419 @@ class LevelRegistry {
 }
 
 /**
+ * Renders the 2D physics laboratory environment: background, lighting,
+ * calibration protractor, workbench ground, central pivot, wooden beam,
+ * metallic weights, and shadows.
+ */
+class LabEnvironment {
+    constructor(width, height) {
+        this.width = width;
+        this.height = height;
+        this.groundY = 600;
+        this.pivotX = width / 2;
+        this.pivotY = 470;
+        this.beamLength = 760;
+        this.beamThickness = 22;
+        this.beamAngle = 0; // radians, 0 = level
+    }
+
+    render(ctx, state, totalLevels) {
+        this._drawBackground(ctx);
+        this._drawOverheadLighting(ctx);
+        this._drawLabDecorations(ctx);
+        this._drawProtractorArc(ctx);
+        this._drawGround(ctx);
+        this._drawBeamShadow(ctx);
+        this._drawPivot(ctx);
+        this._drawWoodenBeam(ctx);
+        this._drawBenchWeights(ctx);
+        this._drawVignette(ctx);
+        this._drawHudHeader(ctx, state, totalLevels);
+    }
+
+    _drawBackground(ctx) {
+        const bgGrad = ctx.createLinearGradient(0, 0, 0, this.groundY);
+        bgGrad.addColorStop(0, '#0b1120');
+        bgGrad.addColorStop(0.55, '#111827');
+        bgGrad.addColorStop(1, '#162032');
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, this.width, this.height);
+
+        // Subtle blueprint / lab wall grid
+        ctx.save();
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.05)';
+        ctx.lineWidth = 1;
+        const gridSize = 40;
+        for (let x = 0; x <= this.width; x += gridSize) {
+            ctx.beginPath();
+            ctx.moveTo(x, 0);
+            ctx.lineTo(x, this.groundY);
+            ctx.stroke();
+        }
+        for (let y = 0; y <= this.groundY; y += gridSize) {
+            ctx.beginPath();
+            ctx.moveTo(0, y);
+            ctx.lineTo(this.width, y);
+            ctx.stroke();
+        }
+        ctx.restore();
+    }
+
+    _drawOverheadLighting(ctx) {
+        ctx.save();
+        // Main center spotlight cone
+        const coneGrad = ctx.createRadialGradient(
+            this.pivotX,
+            -40,
+            20,
+            this.pivotX,
+            280,
+            560
+        );
+        coneGrad.addColorStop(0, 'rgba(224, 242, 254, 0.14)');
+        coneGrad.addColorStop(0.5, 'rgba(186, 230, 253, 0.05)');
+        coneGrad.addColorStop(1, 'rgba(15, 23, 42, 0)');
+        ctx.fillStyle = coneGrad;
+        ctx.fillRect(0, 0, this.width, this.groundY);
+
+        // Subtle overhead lamp fixtures
+        const lampPositions = [this.pivotX - 280, this.pivotX, this.pivotX + 280];
+        for (const lx of lampPositions) {
+            ctx.fillStyle = '#1e293b';
+            ctx.fillRect(lx - 42, 0, 84, 10);
+            ctx.fillStyle = '#bae6fd';
+            ctx.fillRect(lx - 32, 10, 64, 3);
+        }
+        ctx.restore();
+    }
+
+    _drawLabDecorations(ctx) {
+        ctx.save();
+        // Left wall calibration chart panel
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.65)';
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+        ctx.lineWidth = 1.5;
+        this._roundRect(ctx, 48, 96, 170, 110, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.55)';
+        ctx.font = '600 11px system-ui, sans-serif';
+        ctx.fillText('EQUILIBRIUM', 64, 120);
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.7)';
+        ctx.font = '500 12px monospace';
+        ctx.fillText('Στ = 0  (N·m)', 64, 146);
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.4)';
+        ctx.font = '400 11px monospace';
+        ctx.fillText('τ = r × F · sin(θ)', 64, 170);
+
+        // Right wall ambient gauge panel
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.65)';
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+        this._roundRect(ctx, this.width - 218, 96, 170, 110, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.55)';
+        ctx.font = '600 11px system-ui, sans-serif';
+        ctx.fillText('GRAVITY', this.width - 202, 120);
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.75)';
+        ctx.font = '500 12px monospace';
+        ctx.fillText('g = 9.81 m/s²', this.width - 202, 146);
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.4)';
+        ctx.font = '400 11px monospace';
+        ctx.fillText('LAB: STANDARD', this.width - 202, 170);
+        ctx.restore();
+    }
+
+    _drawProtractorArc(ctx) {
+        ctx.save();
+        ctx.translate(this.pivotX, this.pivotY);
+
+        const radius = 150;
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, Math.PI * 1.15, Math.PI * 1.85);
+        ctx.stroke();
+
+        // Degree ticks
+        for (let deg = -60; deg <= 60; deg += 15) {
+            const rad = ((deg - 90) * Math.PI) / 180;
+            const inner = deg % 30 === 0 ? radius - 12 : radius - 6;
+            ctx.strokeStyle =
+                deg === 0 ? 'rgba(56, 189, 248, 0.45)' : 'rgba(148, 163, 184, 0.2)';
+            ctx.beginPath();
+            ctx.moveTo(Math.cos(rad) * inner, Math.sin(rad) * inner);
+            ctx.lineTo(Math.cos(rad) * radius, Math.sin(rad) * radius);
+            ctx.stroke();
+        }
+        ctx.restore();
+    }
+
+    _drawGround(ctx) {
+        // Workbench top bevel
+        const bevelGrad = ctx.createLinearGradient(0, this.groundY, 0, this.groundY + 12);
+        bevelGrad.addColorStop(0, '#475569');
+        bevelGrad.addColorStop(1, '#1e293b');
+        ctx.fillStyle = bevelGrad;
+        ctx.fillRect(0, this.groundY, this.width, 12);
+
+        // Main workbench body
+        const bodyGrad = ctx.createLinearGradient(0, this.groundY + 12, 0, this.height);
+        bodyGrad.addColorStop(0, '#0f172a');
+        bodyGrad.addColorStop(1, '#070b14');
+        ctx.fillStyle = bodyGrad;
+        ctx.fillRect(0, this.groundY + 12, this.width, this.height - (this.groundY + 12));
+
+        // Subtle top highlight line
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.18)';
+        ctx.fillRect(0, this.groundY, this.width, 1.5);
+    }
+
+    _drawBeamShadow(ctx) {
+        ctx.save();
+        const shadowGrad = ctx.createRadialGradient(
+            this.pivotX,
+            this.groundY + 4,
+            20,
+            this.pivotX,
+            this.groundY + 4,
+            410
+        );
+        shadowGrad.addColorStop(0, 'rgba(0, 0, 0, 0.55)');
+        shadowGrad.addColorStop(0.6, 'rgba(0, 0, 0, 0.22)');
+        shadowGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = shadowGrad;
+        ctx.beginPath();
+        ctx.ellipse(this.pivotX, this.groundY + 4, 410, 14, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+    }
+
+    _drawPivot(ctx) {
+        ctx.save();
+        const baseY = this.groundY;
+        const topY = this.pivotY;
+
+        // Base plate on workbench
+        const plateGrad = ctx.createLinearGradient(
+            this.pivotX - 70,
+            baseY - 14,
+            this.pivotX + 70,
+            baseY
+        );
+        plateGrad.addColorStop(0, '#334155');
+        plateGrad.addColorStop(0.5, '#64748b');
+        plateGrad.addColorStop(1, '#1e293b');
+        ctx.fillStyle = plateGrad;
+        this._roundRect(ctx, this.pivotX - 72, baseY - 14, 144, 14, 4);
+        ctx.fill();
+
+        // Base bolts
+        ctx.fillStyle = '#94a3b8';
+        ctx.beginPath();
+        ctx.arc(this.pivotX - 54, baseY - 7, 3, 0, Math.PI * 2);
+        ctx.arc(this.pivotX + 54, baseY - 7, 3, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Triangular steel fulcrum
+        const fulcrumGrad = ctx.createLinearGradient(
+            this.pivotX - 48,
+            topY,
+            this.pivotX + 48,
+            baseY - 14
+        );
+        fulcrumGrad.addColorStop(0, '#94a3b8');
+        fulcrumGrad.addColorStop(0.45, '#475569');
+        fulcrumGrad.addColorStop(1, '#1e293b');
+
+        ctx.fillStyle = fulcrumGrad;
+        ctx.beginPath();
+        ctx.moveTo(this.pivotX, topY);
+        ctx.lineTo(this.pivotX + 46, baseY - 14);
+        ctx.lineTo(this.pivotX - 46, baseY - 14);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(226, 232, 240, 0.25)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        // Central brass/steel axle pin
+        ctx.fillStyle = '#f59e0b';
+        ctx.beginPath();
+        ctx.arc(this.pivotX, topY + 2, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fef3c7';
+        ctx.beginPath();
+        ctx.arc(this.pivotX - 2, topY, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+    }
+
+    _drawWoodenBeam(ctx) {
+        ctx.save();
+        ctx.translate(this.pivotX, this.pivotY);
+        ctx.rotate(this.beamAngle);
+
+        const halfW = this.beamLength / 2;
+        const halfH = this.beamThickness / 2;
+
+        // Wood plank gradient
+        const woodGrad = ctx.createLinearGradient(0, -halfH, 0, halfH);
+        woodGrad.addColorStop(0, '#d97706');
+        woodGrad.addColorStop(0.25, '#b45309');
+        woodGrad.addColorStop(0.75, '#92400e');
+        woodGrad.addColorStop(1, '#78350f');
+
+        ctx.fillStyle = woodGrad;
+        this._roundRect(ctx, -halfW, -halfH, this.beamLength, this.beamThickness, 4);
+        ctx.fill();
+
+        // Subtle wood grain lines
+        ctx.strokeStyle = 'rgba(69, 26, 3, 0.32)';
+        ctx.lineWidth = 1;
+        for (let y = -halfH + 5; y < halfH; y += 5) {
+            ctx.beginPath();
+            ctx.moveTo(-halfW + 14, y);
+            ctx.lineTo(halfW - 14, y);
+            ctx.stroke();
+        }
+
+        // Top specular highlight
+        ctx.fillStyle = 'rgba(254, 243, 199, 0.25)';
+        ctx.fillRect(-halfW + 4, -halfH + 1, this.beamLength - 8, 2);
+
+        // Metallic end caps
+        const capWidth = 14;
+        ctx.fillStyle = '#64748b';
+        ctx.fillRect(-halfW, -halfH, capWidth, this.beamThickness);
+        ctx.fillRect(halfW - capWidth, -halfH, capWidth, this.beamThickness);
+
+        // Measurement tick marks along the beam
+        ctx.strokeStyle = 'rgba(254, 243, 199, 0.45)';
+        ctx.lineWidth = 1.2;
+        const step = 45;
+        for (let x = -step * 7; x <= step * 7; x += step) {
+            if (x === 0) continue;
+            const tickH = Math.abs(x) % (step * 2) === 0 ? 7 : 4;
+            ctx.beginPath();
+            ctx.moveTo(x, -halfH);
+            ctx.lineTo(x, -halfH + tickH);
+            ctx.stroke();
+        }
+
+        // Center collar
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(-12, -halfH - 2, 24, this.beamThickness + 4);
+        ctx.fillStyle = '#f59e0b';
+        ctx.beginPath();
+        ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+    }
+
+    _drawBenchWeights(ctx) {
+        // Decorative / ready metallic weights resting on the left & right workbench
+        this.drawMetallicWeight(ctx, 130, this.groundY, 34, 40, '2 kg');
+        this.drawMetallicWeight(ctx, 185, this.groundY, 42, 48, '5 kg');
+        this.drawMetallicWeight(ctx, this.width - 145, this.groundY, 38, 44, '3 kg');
+    }
+
+    drawMetallicWeight(ctx, cx, bottomY, width, height, label) {
+        ctx.save();
+        // Contact shadow
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+        ctx.beginPath();
+        ctx.ellipse(cx, bottomY + 2, width * 0.58, 5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Handle loop
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(cx, bottomY - height - 4, width * 0.22, Math.PI, 0);
+        ctx.stroke();
+
+        // Metallic body gradient
+        const metalGrad = ctx.createLinearGradient(
+            cx - width / 2,
+            bottomY - height,
+            cx + width / 2,
+            bottomY
+        );
+        metalGrad.addColorStop(0, '#cbd5e1');
+        metalGrad.addColorStop(0.35, '#64748b');
+        metalGrad.addColorStop(0.8, '#334155');
+        metalGrad.addColorStop(1, '#1e293b');
+
+        ctx.fillStyle = metalGrad;
+        this._roundRect(ctx, cx - width / 2, bottomY - height, width, height, 6);
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(241, 245, 249, 0.3)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        // Engraved label
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = '700 11px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, cx, bottomY - height / 2 + 2);
+        ctx.restore();
+    }
+
+    _drawVignette(ctx) {
+        ctx.save();
+        const vig = ctx.createRadialGradient(
+            this.width / 2,
+            this.height / 2,
+            this.width * 0.32,
+            this.width / 2,
+            this.height / 2,
+            this.width * 0.72
+        );
+        vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+        vig.addColorStop(1, 'rgba(2, 6, 23, 0.55)');
+        ctx.fillStyle = vig;
+        ctx.fillRect(0, 0, this.width, this.height);
+        ctx.restore();
+    }
+
+    _drawHudHeader(ctx, state, totalLevels) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+        ctx.font = '700 14px system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText('BALANCE BEAM', 24, 22);
+
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.75)';
+        ctx.font = '500 12px monospace';
+        ctx.fillText(`STATE: ${state}  |  LEVELS: ${totalLevels}`, 24, 42);
+        ctx.restore();
+    }
+
+    _roundRect(ctx, x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + w - r, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+        ctx.lineTo(x + w, y + h - r);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        ctx.lineTo(x + r, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+        ctx.lineTo(x, y + r);
+        ctx.quadraticCurveTo(x, y, x + r, y);
+        ctx.closePath();
+    }
+}
+
+/**
  * Core game engine managing the fixed-timestep loop and subsystems.
  */
 class GameEngine {
@@ -185,6 +598,10 @@ class GameEngine {
         );
         this.input = new InputManager();
         this.levels = new LevelRegistry(CONFIG.TOTAL_LEVELS);
+        this.environment = new LabEnvironment(
+            CONFIG.LOGICAL_WIDTH,
+            CONFIG.LOGICAL_HEIGHT
+        );
 
         this.state = GAME_STATE.READY;
         this.running = false;
@@ -234,20 +651,7 @@ class GameEngine {
     }
 
     render(ctx) {
-        this.canvasManager.clear();
-
-        // Minimal system status readout (no placeholder gameplay)
-        ctx.save();
-        ctx.fillStyle = '#94a3b8';
-        ctx.font = '600 14px system-ui, sans-serif';
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'top';
-        ctx.fillText(
-            `BALANCE BEAM  |  STATE: ${this.state}  |  LEVELS: ${this.levels.totalLevels}`,
-            24,
-            20
-        );
-        ctx.restore();
+        this.environment.render(ctx, this.state, this.levels.totalLevels);
     }
 
     destroy() {
