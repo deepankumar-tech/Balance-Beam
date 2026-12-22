@@ -350,6 +350,27 @@ class LevelRegistry {
                 frequency: 0.9,
             },
         };
+
+        // Level 8: Heavyweight Battle — heavyweight, medium, and lightweight combinations
+        this.levels[7] = {
+            id: 8,
+            name: 'Heavyweight Battle',
+            configured: true,
+            holdDuration: 3.0,
+            criticalLimitDuration: 2.5,
+            timeLimit: 75,
+            usableHalfSpanMeters: 1.55,
+            equilibriumAngleThreshold: 0.010,
+            equilibriumTorqueThreshold: 0.10,
+            lockedWeights: [{ type: 'KG_10', beamDistance: -0.95 }],
+            movableWeights: [
+                { type: 'KG_1', x: 100, y: 600 },
+                { type: 'KG_2', x: 155, y: 600 },
+                { type: 'KG_3', x: 215, y: 600 },
+                { type: 'KG_5', x: 280, y: 600 },
+                { type: 'KG_10', x: 355, y: 600 },
+            ],
+        };
     }
 
     getCurrentLevel() {
@@ -1193,13 +1214,12 @@ class WeightManager {
         if (input.isDown('ArrowRight') || input.isDown('KeyD')) moveDir += 1;
 
         if (moveDir !== 0) {
+            const massScale = 1 / Math.sqrt(w.mass / 2);
             if (w.onBeam) {
-                const maxDist =
-                    (this.environment.beamLength / 2 - w.width / 2 - 14) /
-                    this.pixelsPerMeter;
+                const maxDist = this._getMaxBeamMeters(w);
                 const target = Math.max(
                     -maxDist,
-                    Math.min(maxDist, w.beamDistance + moveDir * 1.4 * dt)
+                    Math.min(maxDist, w.beamDistance + moveDir * 1.4 * massScale * dt)
                 );
                 const resolved = this._resolveBeamOverlap(w, target);
                 if (Math.abs(resolved) <= maxDist) {
@@ -1208,9 +1228,10 @@ class WeightManager {
                 }
             } else if (w.y >= this.environment.groundY - 1) {
                 const halfW = w.width / 2;
+                const massScale = 1 / Math.sqrt(w.mass / 2);
                 w.x = Math.max(
                     halfW + 16,
-                    Math.min(this.environment.width - halfW - 16, w.x + moveDir * 340 * dt)
+                    Math.min(this.environment.width - halfW - 16, w.x + moveDir * 340 * massScale * dt)
                 );
             }
         }
