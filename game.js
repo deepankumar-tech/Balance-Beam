@@ -2193,7 +2193,8 @@ class RotatingPlatformManager {
         this.config = config;
         this.angle = 0;
         if (!config) {
-            this.physics.externalTorque = 0;
+            this.audio.update(dt);
+        this.physics.externalTorque = 0;
         }
     }
 
@@ -2348,6 +2349,148 @@ class WindManager {
 }
 
 /**
+ * Web Audio API sound & ambient music manager with mute and volume controls.
+ */
+class AudioManager {
+    constructor() {
+        this.ctx = null;
+        this.masterGain = null;
+        this.muted = false;
+        this.volume = 0.45;
+        this.musicEnabled = true;
+        this.musicInterval = null;
+        this.warningCooldown = 0;
+
+        this._unlock = this.unlock.bind(this);
+        window.addEventListener('pointerdown', this._unlock, { once: true });
+        window.addEventListener('keydown', this._unlock, { once: true });
+    }
+
+    unlock() {
+        if (!this.ctx) {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx) return;
+            this.ctx = new AudioCtx();
+            this.masterGain = this.ctx.createGain();
+            this.masterGain.gain.value = this.muted ? 0 : this.volume;
+            this.masterGain.connect(this.ctx.destination);
+        }
+        if (this.ctx.state === 'suspended') {
+            this.ctx.resume().catch(() => {});
+        }
+        if (this.musicEnabled && !this.musicInterval) {
+            this._startAmbientMusic();
+        }
+    }
+
+    toggleMute() {
+        this.muted = !this.muted;
+        if (this.masterGain && this.ctx) {
+            this.masterGain.gain.setValueAtTime(
+                this.muted ? 0 : this.volume,
+                this.ctx.currentTime
+            );
+        }
+        return this.muted;
+    }
+
+    toggleMusic() {
+        this.musicEnabled = !this.musicEnabled;
+        if (this.musicEnabled) {
+            this._startAmbientMusic();
+        } else {
+            this._stopAmbientMusic();
+        }
+        return this.musicEnabled;
+    }
+
+    _playTone(freqStart, freqEnd, duration, type = 'sine', gainPeak = 0.18, delay = 0) {
+        if (!this.ctx || !this.masterGain || this.muted) return;
+        const now = this.ctx.currentTime + delay;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+
+        osc.type = type;
+        osc.frequency.setValueAtTime(freqStart, now);
+        if (freqEnd !== freqStart) {
+            osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), now + duration);
+        }
+
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(gainPeak, now + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+        osc.connect(gain);
+        gain.connect(this.masterGain);
+        osc.start(now);
+        osc.stop(now + duration + 0.02);
+    }
+
+    playPickup() {
+        this._playTone(380, 620, 0.09, 'triangle', 0.14);
+    }
+
+    playPlace() {
+        this._playTone(190, 95, 0.12, 'sine', 0.22);
+    }
+
+    playCollision() {
+        this._playTone(240, 110, 0.18, 'sawtooth', 0.16);
+    }
+
+    playWarning() {
+        if (this.warningCooldown > 0) return;
+        this.warningCooldown = 0.85;
+        this._playTone(680, 680, 0.1, 'sine', 0.1);
+    }
+
+    playVictory() {
+        const notes = [523.25, 659.25, 783.99, 1046.5];
+        notes.forEach((n, i) => {
+            this._playTone(n, n, 0.22, 'triangle', 0.16, i * 0.09);
+        });
+    }
+
+    playFailure() {
+        this._playTone(300, 130, 0.35, 'sawtooth', 0.16);
+    }
+
+    update(dt) {
+        if (this.warningCooldown > 0) {
+            this.warningCooldown = Math.max(0, this.warningCooldown - dt);
+        }
+    }
+
+    _startAmbientMusic() {
+        if (this.musicInterval || !this.ctx) return;
+        const chord = [130.81, 164.81, 196.0, 246.94];
+        let step = 0;
+        this.musicInterval = setInterval(() => {
+            if (!this.musicEnabled || this.muted || !this.ctx) return;
+            const note = chord[step % chord.length];
+            this._playTone(note, note, 1.4, 'sine', 0.03);
+            step++;
+        }, 1600);
+    }
+
+    _stopAmbientMusic() {
+        if (this.musicInterval) {
+            clearInterval(this.musicInterval);
+            this.musicInterval = null;
+        }
+    }
+
+    destroy() {
+        this._stopAmbientMusic();
+        window.removeEventListener('pointerdown', this._unlock);
+        window.removeEventListener('keydown', this._unlock);
+        if (this.ctx) {
+            this.ctx.close().catch(() => {});
+        }
+    }
+}
+
+/**
  * Core game engine managing the fixed-timestep loop and subsystems.
  */
 class GameEngine {
@@ -2378,6 +2521,7 @@ class GameEngine {
             this.weightManager
         );
         this.fallingScheduler = new FallingWeightScheduler(this.weightManager);
+        this.audio = new AudioManager();
         this.pendulumManager = new PendulumManager(this.weightManager);
         this.rotatingPlatformManager = new RotatingPlatformManager(
             this.physics,
@@ -2514,6 +2658,12 @@ class GameEngine {
     }
 
     update(dt) {
+        if (this.input.wasPressed('KeyM')) {
+            this.audio.toggleMute();
+        }
+        if (this.input.wasPressed('KeyB')) {
+            this.audio.toggleMusic();
+        }
         if (this.input.wasPressed('KeyL')) {
             this.showLevelSelect = !this.showLevelSelect;
         }
@@ -2559,6 +2709,7 @@ class GameEngine {
             }
         }
 
+        this.audio.update(dt);
         this.physics.externalTorque = 0;
         this.fallingScheduler.update(dt);
         this.weightManager.update(dt, this.input);
@@ -2569,7 +2720,12 @@ class GameEngine {
         this.physics.step(dt);
         this.balanceMonitor.update(dt);
 
+        if (this.balanceMonitor.zone === BALANCE_ZONE.CRITICAL) {
+            this.audio.playWarning();
+        }
+
         if (this.balanceMonitor.equilibriumAchieved) {
+            this.audio.playVictory();
             const level = this.levels.getCurrentLevel();
             this.levels.markCompleted(this.levels.currentIndex);
 
@@ -2599,6 +2755,7 @@ class GameEngine {
                 this._spawnVictoryParticles();
             }
         } else if (this.balanceMonitor.failed) {
+            this.audio.playFailure();
             this.state = GAME_STATE.GAME_OVER;
         }
     }
@@ -2656,7 +2813,7 @@ class GameEngine {
         ctx.textAlign = 'left';
         ctx.textBaseline = 'top';
         ctx.fillText(
-            `SCORE: ${this.score} (BEST: ${this.levels.bestScore})  |  PROGRESS: ${completedCount}/${this.levels.totalLevels}  |  WEIGHTS LEFT: ${remainingWeights}`,
+            `SCORE: ${this.score} (BEST: ${this.levels.bestScore})  |  PROGRESS: ${completedCount}/${this.levels.totalLevels}  |  WEIGHTS LEFT: ${remainingWeights}  |  M: ${this.audio.muted ? 'MUTED' : 'SOUND ON'}`,
             24,
             62
         );
@@ -2902,6 +3059,7 @@ class GameEngine {
 
     destroy() {
         this.stop();
+        this.audio.destroy();
         this.canvasManager.canvas.removeEventListener('click', this._onCanvasClick);
         this.weightManager.destroy();
         this.input.destroy();
