@@ -243,6 +243,27 @@ class LevelRegistry {
                 },
             ],
         };
+
+        // Level 4: Falling Weights — timed gravity drops with interactive repositioning
+        this.levels[3] = {
+            id: 4,
+            name: 'Falling Weights',
+            configured: true,
+            holdDuration: 2.5,
+            criticalLimitDuration: 3.0,
+            timeLimit: 65,
+            usableHalfSpanMeters: null,
+            equilibriumAngleThreshold: 0.012,
+            equilibriumTorqueThreshold: 0.12,
+            lockedWeights: [{ type: 'KG_2', beamDistance: -1.30 }],
+            movableWeights: [{ type: 'KG_1', x: 140, y: 600 }],
+            fallingPattern: [
+                { delay: 1.5, type: 'KG_2', x: 760 },
+                { delay: 5.0, type: 'KG_3', x: 520 },
+                { delay: 9.0, type: 'KG_5', x: 840 },
+                { delay: 13.5, type: 'KG_2', x: 440 },
+            ],
+        };
     }
 
     getCurrentLevel() {
@@ -1648,6 +1669,61 @@ class BlockerManager {
 }
 
 /**
+ * Schedules and previews falling weight drops for levels with dynamic mass arrivals.
+ */
+class FallingWeightScheduler {
+    constructor(weightManager) {
+        this.weightManager = weightManager;
+        this.pattern = [];
+        this.elapsed = 0;
+        this.spawnedIndices = new Set();
+    }
+
+    setPattern(pattern = []) {
+        this.pattern = pattern;
+        this.elapsed = 0;
+        this.spawnedIndices.clear();
+    }
+
+    update(dt) {
+        if (this.pattern.length === 0) return;
+        this.elapsed += dt;
+
+        for (let i = 0; i < this.pattern.length; i++) {
+            if (this.spawnedIndices.has(i)) continue;
+            const entry = this.pattern[i];
+            if (this.elapsed >= entry.delay) {
+                this.spawnedIndices.add(i);
+                const w = this.weightManager.spawnWeight(entry.type, entry.x, 82, {
+                    onBeam: false,
+                    locked: false,
+                });
+                w.vy = 40;
+            }
+        }
+    }
+
+    render(ctx) {
+        if (this.pattern.length === 0) return;
+
+        ctx.save();
+        for (let i = 0; i < this.pattern.length; i++) {
+            if (this.spawnedIndices.has(i)) continue;
+            const entry = this.pattern[i];
+            const timeUntil = entry.delay - this.elapsed;
+            if (timeUntil > 0 && timeUntil <= 1.2) {
+                const spec = WEIGHT_TYPES[entry.type] || WEIGHT_TYPES.KG_2;
+                ctx.fillStyle = 'rgba(251, 191, 36, 0.9)';
+                ctx.font = '700 12px system-ui, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText(`▼ ${spec.label}`, entry.x, 72);
+            }
+        }
+        ctx.restore();
+    }
+}
+
+/**
  * Core game engine managing the fixed-timestep loop and subsystems.
  */
 class GameEngine {
@@ -1677,6 +1753,7 @@ class GameEngine {
             this.environment,
             this.weightManager
         );
+        this.fallingScheduler = new FallingWeightScheduler(this.weightManager);
 
         this.state = GAME_STATE.READY;
         this.running = false;
@@ -1708,6 +1785,7 @@ class GameEngine {
         this.levelTimer = level.timeLimit ?? Infinity;
 
         this.blockerManager.setBlockers(level.blockers || []);
+        this.fallingScheduler.setPattern(level.fallingPattern || []);
 
         for (const lw of level.lockedWeights || []) {
             this.weightManager.spawnWeight(lw.type, 0, 0, {
@@ -1789,6 +1867,7 @@ class GameEngine {
                 }
             }
 
+            this.fallingScheduler.update(dt);
             this.weightManager.update(dt, this.input);
             this.blockerManager.update(dt);
             this.physics.step(dt);
@@ -1806,6 +1885,7 @@ class GameEngine {
             this.environment.render(ctx, this.state, this.levels.totalLevels);
             this._renderPlacementBounds(ctx);
             this.blockerManager.render(ctx);
+            this.fallingScheduler.render(ctx);
             this.weightManager.render(ctx);
             this.balanceMonitor.render(ctx, CONFIG.LOGICAL_WIDTH);
             this._renderLevelStatus(ctx);
