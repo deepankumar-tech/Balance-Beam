@@ -1259,6 +1259,140 @@ class WeightManager {
     }
 }
 
+const BALANCE_ZONE = Object.freeze({
+    SAFE: 'SAFE',
+    WARNING: 'WARNING',
+    CRITICAL: 'CRITICAL',
+});
+
+/**
+ * Monitors beam angle, angular velocity, and net torque to classify
+ * safe/warning/critical zones, reward stable equilibrium, and detect tilt failure.
+ */
+class BalanceMonitor {
+    constructor(physics, weightManager, options = {}) {
+        this.physics = physics;
+        this.weightManager = weightManager;
+
+        this.safeMaxDeg = options.safeMaxDeg ?? 3.0;
+        this.warningMaxDeg = options.warningMaxDeg ?? 10.0;
+        this.holdDuration = options.holdDuration ?? 2.0;
+        this.criticalLimitDuration = options.criticalLimitDuration ?? 2.5;
+
+        this.reset();
+    }
+
+    reset() {
+        this.zone = BALANCE_ZONE.SAFE;
+        this.angleDeg = 0;
+        this.holdTimer = 0;
+        this.criticalTimer = 0;
+        this.equilibriumAchieved = false;
+        this.failed = false;
+    }
+
+    update(dt) {
+        if (this.equilibriumAchieved || this.failed) return;
+
+        this.angleDeg = (this.physics.angle * 180) / Math.PI;
+        const absDeg = Math.abs(this.angleDeg);
+
+        if (absDeg <= this.safeMaxDeg) {
+            this.zone = BALANCE_ZONE.SAFE;
+            this.criticalTimer = Math.max(0, this.criticalTimer - dt * 2);
+        } else if (absDeg <= this.warningMaxDeg) {
+            this.zone = BALANCE_ZONE.WARNING;
+            this.criticalTimer = Math.max(0, this.criticalTimer - dt);
+        } else {
+            this.zone = BALANCE_ZONE.CRITICAL;
+            this.criticalTimer += dt;
+            if (this.criticalTimer >= this.criticalLimitDuration) {
+                this.failed = true;
+            }
+        }
+
+        const hasBeamWeights = this.weightManager.weights.some((w) => w.onBeam);
+        if (hasBeamWeights && this.physics.isBalanced()) {
+            this.holdTimer += dt;
+            if (this.holdTimer >= this.holdDuration) {
+                this.equilibriumAchieved = true;
+            }
+        } else {
+            this.holdTimer = Math.max(0, this.holdTimer - dt * 1.5);
+        }
+    }
+
+    render(ctx, canvasWidth) {
+        const panelW = 260;
+        const panelH = 86;
+        const x = (canvasWidth - panelW) / 2;
+        const y = 16;
+
+        const zoneColors = {
+            [BALANCE_ZONE.SAFE]: { bg: 'rgba(16, 185, 129, 0.18)', border: '#10b981', text: '#6ee7b7' },
+            [BALANCE_ZONE.WARNING]: { bg: 'rgba(245, 158, 11, 0.18)', border: '#f59e0b', text: '#fcd34d' },
+            [BALANCE_ZONE.CRITICAL]: { bg: 'rgba(239, 68, 68, 0.22)', border: '#ef4444', text: '#fca5a5' },
+        };
+        const palette = zoneColors[this.zone];
+
+        ctx.save();
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+        ctx.strokeStyle = palette.border;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(x, y, panelW, panelH, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        // Zone badge
+        ctx.fillStyle = palette.bg;
+        ctx.beginPath();
+        ctx.roundRect(x + 12, y + 10, 86, 22, 4);
+        ctx.fill();
+
+        ctx.fillStyle = palette.text;
+        ctx.font = '700 11px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(this.zone, x + 55, y + 21);
+
+        // Live telemetry
+        ctx.fillStyle = '#e2e8f0';
+        ctx.font = '500 11px monospace';
+        ctx.textAlign = 'right';
+        ctx.fillText(`${this.angleDeg.toFixed(1)}°`, x + panelW - 12, y + 21);
+
+        ctx.fillStyle = '#94a3b8';
+        ctx.textAlign = 'left';
+        ctx.fillText(
+            `τ: ${this.physics.netTorque.toFixed(2)} N·m   ω: ${this.physics.angularVelocity.toFixed(2)} rad/s`,
+            x + 12,
+            y + 48
+        );
+
+        // Progress bar (equilibrium hold or critical countdown)
+        const barX = x + 12;
+        const barY = y + 66;
+        const barW = panelW - 24;
+        const barH = 7;
+
+        ctx.fillStyle = 'rgba(30, 41, 59, 0.9)';
+        ctx.fillRect(barX, barY, barW, barH);
+
+        if (this.zone === BALANCE_ZONE.CRITICAL) {
+            const ratio = Math.min(1, this.criticalTimer / this.criticalLimitDuration);
+            ctx.fillStyle = '#ef4444';
+            ctx.fillRect(barX, barY, barW * ratio, barH);
+        } else {
+            const ratio = Math.min(1, this.holdTimer / this.holdDuration);
+            ctx.fillStyle = '#10b981';
+            ctx.fillRect(barX, barY, barW * ratio, barH);
+        }
+
+        ctx.restore();
+    }
+}
+
 /**
  * Core game engine managing the fixed-timestep loop and subsystems.
  */
@@ -1280,6 +1414,10 @@ class GameEngine {
             this.canvasManager,
             this.environment,
             this.physics
+        );
+        this.balanceMonitor = new BalanceMonitor(
+            this.physics,
+            this.weightManager
         );
 
         // Spawn initial laboratory weights on the workbench
@@ -1335,12 +1473,20 @@ class GameEngine {
         update(dt) {
             this.weightManager.update(dt, this.input);
             this.physics.step(dt);
+            this.balanceMonitor.update(dt);
+
+            if (this.balanceMonitor.equilibriumAchieved) {
+                this.state = GAME_STATE.LEVEL_COMPLETE;
+            } else if (this.balanceMonitor.failed) {
+                this.state = GAME_STATE.GAME_OVER;
+            }
         }
 
         render(ctx) {
             this.environment.beamAngle = this.physics.angle;
             this.environment.render(ctx, this.state, this.levels.totalLevels);
             this.weightManager.render(ctx);
+            this.balanceMonitor.render(ctx, CONFIG.LOGICAL_WIDTH);
         }
 
         destroy() {
