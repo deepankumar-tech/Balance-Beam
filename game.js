@@ -479,6 +479,8 @@ class LevelRegistry {
         this.storageKey = 'balance_beam_progression_v1';
         this.unlockedMaxIndex = 0;
         this.completedLevels = new Set();
+        this.bestScore = 0;
+        this.levelBestScores = {};
         this._applyDifficultyTiers();
         this.loadProgress();
     }
@@ -515,6 +517,12 @@ class LevelRegistry {
             if (Array.isArray(data.completedLevels)) {
                 this.completedLevels = new Set(data.completedLevels);
             }
+            if (typeof data.bestScore === 'number') {
+                this.bestScore = data.bestScore;
+            }
+            if (data.levelBestScores && typeof data.levelBestScores === 'object') {
+                this.levelBestScores = data.levelBestScores;
+            }
         } catch {
             // Ignore storage errors
         }
@@ -527,11 +535,24 @@ class LevelRegistry {
                 JSON.stringify({
                     unlockedMaxIndex: this.unlockedMaxIndex,
                     completedLevels: Array.from(this.completedLevels),
+                    bestScore: this.bestScore,
+                    levelBestScores: this.levelBestScores,
                 })
             );
         } catch {
             // Ignore storage errors
         }
+    }
+
+    recordScore(levelId, levelScore, totalScore) {
+        const prev = this.levelBestScores[levelId] || 0;
+        if (levelScore > prev) {
+            this.levelBestScores[levelId] = levelScore;
+        }
+        if (totalScore > this.bestScore) {
+            this.bestScore = totalScore;
+        }
+        this.saveProgress();
     }
 
     isUnlocked(index) {
@@ -2377,6 +2398,7 @@ class GameEngine {
         this.showLevelSelect = false;
         this.victoryParticles = [];
         this.score = 0;
+        this.lastScoreBreakdown = null;
         this._onCanvasClick = this._handleCanvasClick.bind(this);
         this.canvasManager.canvas.addEventListener('click', this._onCanvasClick);
 
@@ -2548,11 +2570,30 @@ class GameEngine {
         this.balanceMonitor.update(dt);
 
         if (this.balanceMonitor.equilibriumAchieved) {
+            const level = this.levels.getCurrentLevel();
             this.levels.markCompleted(this.levels.currentIndex);
+
+            const basePoints = 500;
+            const accuracyBonus = Math.round(
+                Math.max(0, 1 - Math.abs(this.physics.angle) / this.physics.maxAngle) * 300
+            );
             const timeBonus = Number.isFinite(this.levelTimer)
                 ? Math.round(this.levelTimer * 10)
-                : 100;
-            this.score += 500 + timeBonus;
+                : 150;
+            const placementBonus =
+                this.weightManager.weights.filter((w) => !w.locked && w.onBeam).length * 50;
+            const levelScore = basePoints + accuracyBonus + timeBonus + placementBonus;
+
+            this.score += levelScore;
+            this.lastScoreBreakdown = {
+                basePoints,
+                accuracyBonus,
+                timeBonus,
+                placementBonus,
+                levelScore,
+            };
+            this.levels.recordScore(level.id, levelScore, this.score);
+
             this.state = GAME_STATE.LEVEL_COMPLETE;
             if (this.levels.currentIndex === 9) {
                 this._spawnVictoryParticles();
@@ -2577,9 +2618,13 @@ class GameEngine {
         this._renderHudStats(ctx);
         this._renderLevelTutorial(ctx);
         if (this.state === GAME_STATE.LEVEL_COMPLETE && this.levels.currentIndex < 9) {
+            const b = this.lastScoreBreakdown;
+            const detail = b
+                ? `LEVEL COMPLETE! +${b.levelScore} pts (Acc +${b.accuracyBonus}, Time +${b.timeBonus}, Place +${b.placementBonus})  |  N: Next  |  R: Replay`
+                : 'LEVEL COMPLETE! Press N for Next Level  |  R to Replay';
             this._renderStateBanner(
                 ctx,
-                'LEVEL COMPLETE! Press N for Next Level  |  R to Replay',
+                detail,
                 'rgba(6, 78, 59, 0.88)',
                 '#34d399'
             );
@@ -2611,7 +2656,7 @@ class GameEngine {
         ctx.textAlign = 'left';
         ctx.textBaseline = 'top';
         ctx.fillText(
-            `SCORE: ${this.score}  |  PROGRESS: ${completedCount}/${this.levels.totalLevels}  |  WEIGHTS LEFT: ${remainingWeights}`,
+            `SCORE: ${this.score} (BEST: ${this.levels.bestScore})  |  PROGRESS: ${completedCount}/${this.levels.totalLevels}  |  WEIGHTS LEFT: ${remainingWeights}`,
             24,
             62
         );
