@@ -587,6 +587,118 @@ class LabEnvironment {
 }
 
 /**
+ * Pure 2D rotational physics engine for the balance beam.
+ * Separated from rendering: computes torque (mass * g * distance * cos(angle)),
+ * moment of inertia, angular acceleration, damping, and equilibrium state.
+ */
+class BeamPhysics {
+    constructor(options = {}) {
+        this.gravity = options.gravity ?? 9.81;
+        this.beamMass = options.beamMass ?? 6.0;
+        this.beamLengthMeters = options.beamLengthMeters ?? 4.0;
+        this.damping = options.damping ?? 2.2;
+        this.maxAngle = options.maxAngle ?? 0.28; // ~16 degrees
+
+        this.equilibriumAngleThreshold = 0.015;
+        this.equilibriumVelocityThreshold = 0.02;
+        this.equilibriumTorqueThreshold = 0.15;
+
+        this.reset();
+    }
+
+    reset() {
+        this.angle = 0;
+        this.angularVelocity = 0;
+        this.angularAcceleration = 0;
+        this.netTorque = 0;
+        this.leftTorque = 0;
+        this.rightTorque = 0;
+        this.momentOfInertia = this._beamInertia();
+        this.masses = [];
+    }
+
+    setMasses(masses) {
+        this.masses = masses.map((m) => ({
+            id: m.id,
+            mass: m.mass,
+            distance: m.distance, // signed meters from pivot (-left, +right)
+        }));
+    }
+
+    _beamInertia() {
+        return (1 / 12) * this.beamMass * this.beamLengthMeters * this.beamLengthMeters;
+    }
+
+    calculateMomentOfInertia() {
+        let inertia = this._beamInertia();
+        for (const item of this.masses) {
+            inertia += item.mass * item.distance * item.distance;
+        }
+        return inertia;
+    }
+
+    calculateTorques() {
+        const cosAngle = Math.cos(this.angle);
+        let net = 0;
+        let left = 0;
+        let right = 0;
+
+        for (const item of this.masses) {
+            const torque = item.mass * this.gravity * item.distance * cosAngle;
+            net += torque;
+            if (item.distance < 0) {
+                left += Math.abs(torque);
+            } else if (item.distance > 0) {
+                right += Math.abs(torque);
+            }
+        }
+
+        return { net, left, right };
+    }
+
+    step(dt) {
+        this.momentOfInertia = this.calculateMomentOfInertia();
+        const torques = this.calculateTorques();
+        this.netTorque = torques.net;
+        this.leftTorque = torques.left;
+        this.rightTorque = torques.right;
+
+        // α = (τ_net / I) - damping * ω
+        this.angularAcceleration =
+            this.netTorque / this.momentOfInertia - this.damping * this.angularVelocity;
+
+        // Semi-implicit Euler integration
+        this.angularVelocity += this.angularAcceleration * dt;
+        this.angle += this.angularVelocity * dt;
+
+        // Physical workbench stop limits
+        if (this.angle > this.maxAngle) {
+            this.angle = this.maxAngle;
+            if (this.angularVelocity > 0) this.angularVelocity = 0;
+        } else if (this.angle < -this.maxAngle) {
+            this.angle = -this.maxAngle;
+            if (this.angularVelocity < 0) this.angularVelocity = 0;
+        }
+
+        // Prevent micro-jitter when settled near zero torque
+        if (
+            Math.abs(this.netTorque) < this.equilibriumTorqueThreshold &&
+            Math.abs(this.angularVelocity) < 0.001
+        ) {
+            this.angularVelocity = 0;
+        }
+    }
+
+    isBalanced() {
+        return (
+            Math.abs(this.angle) <= this.equilibriumAngleThreshold &&
+            Math.abs(this.angularVelocity) <= this.equilibriumVelocityThreshold &&
+            Math.abs(this.netTorque) <= this.equilibriumTorqueThreshold
+        );
+    }
+}
+
+/**
  * Core game engine managing the fixed-timestep loop and subsystems.
  */
 class GameEngine {
@@ -598,6 +710,7 @@ class GameEngine {
         );
         this.input = new InputManager();
         this.levels = new LevelRegistry(CONFIG.TOTAL_LEVELS);
+        this.physics = new BeamPhysics();
         this.environment = new LabEnvironment(
             CONFIG.LOGICAL_WIDTH,
             CONFIG.LOGICAL_HEIGHT
@@ -646,20 +759,21 @@ class GameEngine {
         this.rafId = requestAnimationFrame(this._tick);
     }
 
-    update(_dt) {
-        // Physics and gameplay systems will be attached here in upcoming phases.
-    }
+        update(dt) {
+            this.physics.step(dt);
+        }
 
-    render(ctx) {
-        this.environment.render(ctx, this.state, this.levels.totalLevels);
-    }
+        render(ctx) {
+            this.environment.beamAngle = this.physics.angle;
+            this.environment.render(ctx, this.state, this.levels.totalLevels);
+        }
 
-    destroy() {
-        this.stop();
-        this.input.destroy();
-        this.canvasManager.destroy();
+        destroy() {
+            this.stop();
+            this.input.destroy();
+            this.canvasManager.destroy();
+        }
     }
-}
 
 window.addEventListener('DOMContentLoaded', () => {
     const canvas = document.getElementById('game-canvas');
