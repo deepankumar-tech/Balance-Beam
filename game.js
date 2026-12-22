@@ -302,6 +302,31 @@ class LevelRegistry {
                 },
             ],
         };
+
+        // Level 6: Rotating Platform — rotating platform & shifting balance conditions
+        this.levels[5] = {
+            id: 6,
+            name: 'Rotating Platform',
+            configured: true,
+            holdDuration: 2.0,
+            criticalLimitDuration: 3.5,
+            timeLimit: 70,
+            usableHalfSpanMeters: null,
+            equilibriumAngleThreshold: 0.015,
+            equilibriumTorqueThreshold: 0.18,
+            lockedWeights: [{ type: 'KG_3', beamDistance: -0.90 }],
+            movableWeights: [
+                { type: 'KG_2', x: 140, y: 600 },
+                { type: 'KG_3', x: 205, y: 600 },
+            ],
+            rotatingPlatform: {
+                pivotX: 640,
+                pivotY: 250,
+                length: 180,
+                angularSpeed: 1.1,
+                torqueAmplitude: 12.0,
+            },
+        };
     }
 
     getCurrentLevel() {
@@ -760,6 +785,7 @@ class BeamPhysics {
         this.netTorque = 0;
         this.leftTorque = 0;
         this.rightTorque = 0;
+        this.externalTorque = 0;
         this.momentOfInertia = this._beamInertia();
         this.masses = [];
     }
@@ -786,7 +812,7 @@ class BeamPhysics {
 
     calculateTorques() {
         const cosAngle = Math.cos(this.angle);
-        let net = 0;
+        let net = this.externalTorque;
         let left = 0;
         let right = 0;
 
@@ -1900,6 +1926,89 @@ class PendulumManager {
 }
 
 /**
+ * Manages a rotating auxiliary platform that shifts balance conditions
+ * via dynamic external torque and checks collision with nearby weights.
+ */
+class RotatingPlatformManager {
+    constructor(physics, weightManager) {
+        this.physics = physics;
+        this.weightManager = weightManager;
+        this.config = null;
+        this.angle = 0;
+    }
+
+    setPlatform(config = null) {
+        this.config = config;
+        this.angle = 0;
+        if (!config) {
+            this.physics.externalTorque = 0;
+        }
+    }
+
+    update(dt) {
+        if (!this.config) return;
+
+        this.angle += this.config.angularSpeed * dt;
+        this.physics.externalTorque =
+            this.config.torqueAmplitude * Math.sin(this.angle);
+
+        // Check collision between rotating bar ends and dragged/airborne weights
+        const halfLen = this.config.length / 2;
+        const cos = Math.cos(this.angle);
+        const sin = Math.sin(this.angle);
+
+        for (const w of this.weightManager.weights) {
+            if (w.locked) continue;
+            const pos = this.weightManager._getWorldCenter(w);
+            const dx = pos.x - this.config.pivotX;
+            const dy = pos.y - w.height / 2 - this.config.pivotY;
+            const localX = dx * cos + dy * sin;
+            const localY = -dx * sin + dy * cos;
+
+            if (
+                Math.abs(localX) <= halfLen + w.width / 2 &&
+                Math.abs(localY) <= 10 + w.height / 2
+            ) {
+                if (w.isDragging) {
+                    w.isDragging = false;
+                    if (this.weightManager.draggedWeight === w) {
+                        this.weightManager.draggedWeight = null;
+                    }
+                    w.vy = 120;
+                    this.weightManager.setFeedback('Blocked by rotating platform!');
+                }
+            }
+        }
+    }
+
+    render(ctx) {
+        if (!this.config) return;
+        const { pivotX, pivotY, length } = this.config;
+
+        ctx.save();
+        ctx.translate(pivotX, pivotY);
+        ctx.rotate(this.angle);
+
+        // Rotating platform bar
+        ctx.fillStyle = '#334155';
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(-length / 2, -8, length, 16, 6);
+        ctx.fill();
+        ctx.stroke();
+
+        // Center hub
+        ctx.fillStyle = '#f59e0b';
+        ctx.beginPath();
+        ctx.arc(0, 0, 7, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+    }
+}
+
+/**
  * Core game engine managing the fixed-timestep loop and subsystems.
  */
 class GameEngine {
@@ -1931,6 +2040,10 @@ class GameEngine {
         );
         this.fallingScheduler = new FallingWeightScheduler(this.weightManager);
         this.pendulumManager = new PendulumManager(this.weightManager);
+        this.rotatingPlatformManager = new RotatingPlatformManager(
+            this.physics,
+            this.weightManager
+        );
 
         this.state = GAME_STATE.READY;
         this.running = false;
@@ -1964,6 +2077,7 @@ class GameEngine {
         this.blockerManager.setBlockers(level.blockers || []);
         this.fallingScheduler.setPattern(level.fallingPattern || []);
         this.pendulumManager.setPendulums(level.pendulums || []);
+        this.rotatingPlatformManager.setPlatform(level.rotatingPlatform || null);
 
         for (const lw of level.lockedWeights || []) {
             this.weightManager.spawnWeight(lw.type, 0, 0, {
@@ -2049,6 +2163,7 @@ class GameEngine {
             this.weightManager.update(dt, this.input);
             this.blockerManager.update(dt);
             this.pendulumManager.update(dt);
+            this.rotatingPlatformManager.update(dt);
             this.physics.step(dt);
             this.balanceMonitor.update(dt);
 
@@ -2065,6 +2180,7 @@ class GameEngine {
             this._renderPlacementBounds(ctx);
             this.blockerManager.render(ctx);
             this.pendulumManager.render(ctx);
+            this.rotatingPlatformManager.render(ctx);
             this.fallingScheduler.render(ctx);
             this.weightManager.render(ctx);
             this.balanceMonitor.render(ctx, CONFIG.LOGICAL_WIDTH);
