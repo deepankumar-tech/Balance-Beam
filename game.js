@@ -327,6 +327,29 @@ class LevelRegistry {
                 torqueAmplitude: 12.0,
             },
         };
+
+        // Level 7: Wind Pressure — dynamic wind forces, gusts, and particles
+        this.levels[6] = {
+            id: 7,
+            name: 'Wind Pressure',
+            configured: true,
+            holdDuration: 2.5,
+            criticalLimitDuration: 3.0,
+            timeLimit: 70,
+            usableHalfSpanMeters: null,
+            equilibriumAngleThreshold: 0.014,
+            equilibriumTorqueThreshold: 0.16,
+            lockedWeights: [{ type: 'KG_5', beamDistance: -1.00 }],
+            movableWeights: [
+                { type: 'KG_3', x: 140, y: 600 },
+                { type: 'KG_2', x: 205, y: 600 },
+            ],
+            windConfig: {
+                baseStrength: 1.5,
+                gustAmplitude: 4.5,
+                frequency: 0.9,
+            },
+        };
     }
 
     getCurrentLevel() {
@@ -2009,6 +2032,93 @@ class RotatingPlatformManager {
 }
 
 /**
+ * Manages dynamic environmental wind forces, gusts, streak particles,
+ * and wind influence on the beam and airborne weights.
+ */
+class WindManager {
+    constructor(environment, physics, weightManager) {
+        this.environment = environment;
+        this.physics = physics;
+        this.weightManager = weightManager;
+        this.config = null;
+        this.elapsed = 0;
+        this.currentWind = 0;
+        this.particles = [];
+    }
+
+    setWind(config = null) {
+        this.config = config;
+        this.elapsed = 0;
+        this.currentWind = 0;
+        if (!config) {
+            this.particles = [];
+            return;
+        }
+
+        this.particles = Array.from({ length: 35 }, () => ({
+            x: Math.random() * this.environment.width,
+            y: 70 + Math.random() * (this.environment.groundY - 90),
+            len: 20 + Math.random() * 35,
+            alpha: 0.12 + Math.random() * 0.25,
+        }));
+    }
+
+    update(dt) {
+        if (!this.config) return;
+
+        this.elapsed += dt;
+        this.currentWind =
+            this.config.baseStrength +
+            this.config.gustAmplitude * Math.sin(this.config.frequency * this.elapsed);
+
+        // Influence beam torque
+        this.physics.externalTorque = this.currentWind * 2.2;
+
+        // Influence airborne weights
+        for (const w of this.weightManager.weights) {
+            if (!w.onBeam && !w.isDragging && w.y < this.environment.groundY) {
+                w.x += this.currentWind * 14 * dt;
+            }
+        }
+
+        // Update wind streak particles
+        const speed = this.currentWind * 95;
+        for (const p of this.particles) {
+            p.x += speed * dt;
+            if (p.x > this.environment.width + 50) p.x = -50;
+            if (p.x < -50) p.x = this.environment.width + 50;
+        }
+    }
+
+    render(ctx) {
+        if (!this.config) return;
+
+        ctx.save();
+        for (const p of this.particles) {
+            ctx.strokeStyle = `rgba(186, 230, 253, ${p.alpha})`;
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(p.x, p.y);
+            ctx.lineTo(p.x + p.len * Math.sign(this.currentWind || 1), p.y);
+            ctx.stroke();
+        }
+
+        // Wind indicator in top-right below timer
+        const arrow = this.currentWind >= 0 ? '→' : '←';
+        ctx.fillStyle = '#7dd3fc';
+        ctx.font = '600 12px monospace';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'top';
+        ctx.fillText(
+            `WIND: ${arrow} ${Math.abs(this.currentWind).toFixed(1)} m/s`,
+            this.environment.width - 24,
+            62
+        );
+        ctx.restore();
+    }
+}
+
+/**
  * Core game engine managing the fixed-timestep loop and subsystems.
  */
 class GameEngine {
@@ -2041,6 +2151,11 @@ class GameEngine {
         this.fallingScheduler = new FallingWeightScheduler(this.weightManager);
         this.pendulumManager = new PendulumManager(this.weightManager);
         this.rotatingPlatformManager = new RotatingPlatformManager(
+            this.physics,
+            this.weightManager
+        );
+        this.windManager = new WindManager(
+            this.environment,
             this.physics,
             this.weightManager
         );
@@ -2078,6 +2193,7 @@ class GameEngine {
         this.fallingScheduler.setPattern(level.fallingPattern || []);
         this.pendulumManager.setPendulums(level.pendulums || []);
         this.rotatingPlatformManager.setPlatform(level.rotatingPlatform || null);
+        this.windManager.setWind(level.windConfig || null);
 
         for (const lw of level.lockedWeights || []) {
             this.weightManager.spawnWeight(lw.type, 0, 0, {
@@ -2164,6 +2280,7 @@ class GameEngine {
             this.blockerManager.update(dt);
             this.pendulumManager.update(dt);
             this.rotatingPlatformManager.update(dt);
+            this.windManager.update(dt);
             this.physics.step(dt);
             this.balanceMonitor.update(dt);
 
@@ -2181,6 +2298,7 @@ class GameEngine {
             this.blockerManager.render(ctx);
             this.pendulumManager.render(ctx);
             this.rotatingPlatformManager.render(ctx);
+            this.windManager.render(ctx);
             this.fallingScheduler.render(ctx);
             this.weightManager.render(ctx);
             this.balanceMonitor.render(ctx, CONFIG.LOGICAL_WIDTH);
