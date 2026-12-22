@@ -177,8 +177,31 @@ class LevelRegistry {
             configured: true,
             holdDuration: 2.0,
             criticalLimitDuration: Infinity,
+            timeLimit: Infinity,
+            usableHalfSpanMeters: null,
+            equilibriumAngleThreshold: 0.015,
+            equilibriumTorqueThreshold: 0.15,
             lockedWeights: [],
             movableWeights: [{ type: 'KG_2', x: 180, y: 600 }],
+        };
+
+        // Level 2: Weight Control — multiple masses, tighter tolerance, countdown timer, limited placement space
+        this.levels[1] = {
+            id: 2,
+            name: 'Weight Control',
+            configured: true,
+            holdDuration: 2.5,
+            criticalLimitDuration: 3.0,
+            timeLimit: 45,
+            usableHalfSpanMeters: 1.45,
+            equilibriumAngleThreshold: 0.010,
+            equilibriumTorqueThreshold: 0.10,
+            lockedWeights: [{ type: 'KG_5', beamDistance: -1.10 }],
+            movableWeights: [
+                { type: 'KG_2', x: 140, y: 600 },
+                { type: 'KG_3', x: 205, y: 600 },
+                { type: 'KG_5', x: 270, y: 600 },
+            ],
         };
     }
 
@@ -781,6 +804,7 @@ class WeightManager {
 
         this.pixelsPerMeter =
             this.environment.beamLength / this.physics.beamLengthMeters;
+        this.maxPlacementMeters = null;
         this.weights = [];
         this.nextId = 1;
         this.selectedWeight = null;
@@ -939,10 +963,18 @@ class WeightManager {
         }
     }
 
-    _snapToBeam(weight, distanceMeters) {
-        const maxDist =
+    _getMaxBeamMeters(weight) {
+        const physicalMax =
             (this.environment.beamLength / 2 - weight.width / 2 - 14) /
             this.pixelsPerMeter;
+        if (this.maxPlacementMeters !== null) {
+            return Math.min(physicalMax, this.maxPlacementMeters);
+        }
+        return physicalMax;
+    }
+
+    _snapToBeam(weight, distanceMeters) {
+        const maxDist = this._getMaxBeamMeters(weight);
         weight.beamDistance = Math.max(-maxDist, Math.min(maxDist, distanceMeters));
         weight.onBeam = true;
         weight.vx = 0;
@@ -1450,11 +1482,19 @@ class GameEngine {
         const level = this.levels.getCurrentLevel();
 
         this.physics.reset();
+        this.physics.equilibriumAngleThreshold =
+            level.equilibriumAngleThreshold ?? 0.015;
+        this.physics.equilibriumTorqueThreshold =
+            level.equilibriumTorqueThreshold ?? 0.15;
+
         this.weightManager.clear();
+        this.weightManager.maxPlacementMeters = level.usableHalfSpanMeters ?? null;
+
         this.balanceMonitor.reset();
         this.balanceMonitor.holdDuration = level.holdDuration ?? 2.0;
         this.balanceMonitor.criticalLimitDuration =
             level.criticalLimitDuration ?? 2.5;
+        this.levelTimer = level.timeLimit ?? Infinity;
 
         for (const lw of level.lockedWeights || []) {
             this.weightManager.spawnWeight(lw.type, 0, 0, {
@@ -1514,7 +1554,27 @@ class GameEngine {
                 return;
             }
 
+            if (
+                this.state === GAME_STATE.LEVEL_COMPLETE &&
+                this.input.wasPressed('KeyN') &&
+                this.levels.hasNextLevel()
+            ) {
+                const nextLevel = this.levels.levels[this.levels.currentIndex + 1];
+                if (nextLevel && nextLevel.configured) {
+                    this.loadLevel(this.levels.currentIndex + 1);
+                    return;
+                }
+            }
+
             if (this.state !== GAME_STATE.PLAYING) return;
+
+            if (Number.isFinite(this.levelTimer)) {
+                this.levelTimer = Math.max(0, this.levelTimer - dt);
+                if (this.levelTimer <= 0) {
+                    this.state = GAME_STATE.GAME_OVER;
+                    return;
+                }
+            }
 
             this.weightManager.update(dt, this.input);
             this.physics.step(dt);
@@ -1530,9 +1590,64 @@ class GameEngine {
         render(ctx) {
             this.environment.beamAngle = this.physics.angle;
             this.environment.render(ctx, this.state, this.levels.totalLevels);
+            this._renderPlacementBounds(ctx);
             this.weightManager.render(ctx);
             this.balanceMonitor.render(ctx, CONFIG.LOGICAL_WIDTH);
+            this._renderLevelStatus(ctx);
             this._renderLevelTutorial(ctx);
+        }
+
+        _renderPlacementBounds(ctx) {
+            const limit = this.weightManager.maxPlacementMeters;
+            if (limit === null) return;
+
+            const limitPx = limit * this.weightManager.pixelsPerMeter;
+            const halfBeam = this.environment.beamLength / 2;
+            const halfH = this.environment.beamThickness / 2;
+
+            ctx.save();
+            ctx.translate(this.environment.pivotX, this.environment.pivotY);
+            ctx.rotate(this.physics.angle);
+
+            ctx.fillStyle = 'rgba(239, 68, 68, 0.32)';
+            ctx.fillRect(-halfBeam + 14, -halfH, halfBeam - 14 - limitPx, this.environment.beamThickness);
+            ctx.fillRect(limitPx, -halfH, halfBeam - 14 - limitPx, this.environment.beamThickness);
+
+            ctx.strokeStyle = 'rgba(248, 113, 113, 0.85)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(-limitPx, -halfH - 6);
+            ctx.lineTo(-limitPx, halfH + 6);
+            ctx.moveTo(limitPx, -halfH - 6);
+            ctx.lineTo(limitPx, halfH + 6);
+            ctx.stroke();
+
+            ctx.restore();
+        }
+
+        _renderLevelStatus(ctx) {
+            const level = this.levels.getCurrentLevel();
+            ctx.save();
+            ctx.fillStyle = 'rgba(226, 232, 240, 0.9)';
+            ctx.font = '600 13px system-ui, sans-serif';
+            ctx.textAlign = 'right';
+            ctx.textBaseline = 'top';
+            ctx.fillText(
+                `LEVEL ${level.id}: ${level.name.toUpperCase()}`,
+                CONFIG.LOGICAL_WIDTH - 24,
+                22
+            );
+
+            if (Number.isFinite(this.levelTimer)) {
+                ctx.fillStyle = this.levelTimer <= 10 ? '#f87171' : '#94a3b8';
+                ctx.font = '600 13px monospace';
+                ctx.fillText(
+                    `TIME: ${this.levelTimer.toFixed(1)}s`,
+                    CONFIG.LOGICAL_WIDTH - 24,
+                    42
+                );
+            }
+            ctx.restore();
         }
 
         _renderLevelTutorial(ctx) {
