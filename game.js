@@ -479,7 +479,26 @@ class LevelRegistry {
         this.storageKey = 'balance_beam_progression_v1';
         this.unlockedMaxIndex = 0;
         this.completedLevels = new Set();
+        this._applyDifficultyTiers();
         this.loadProgress();
+    }
+
+    _applyDifficultyTiers() {
+        const tiers = [
+            'Beginner',
+            'Beginner',
+            'Intermediate',
+            'Intermediate',
+            'Advanced',
+            'Advanced',
+            'Expert',
+            'Master',
+            'Master',
+            'Master',
+        ];
+        for (let i = 0; i < this.levels.length; i++) {
+            this.levels[i].difficulty = tiers[i] || 'Master';
+        }
     }
 
     loadProgress() {
@@ -2629,7 +2648,7 @@ class GameEngine {
             ctx.textAlign = 'right';
             ctx.textBaseline = 'top';
             ctx.fillText(
-                `LEVEL ${level.id}: ${level.name.toUpperCase()}`,
+                `LEVEL ${level.id}: ${level.name.toUpperCase()}  [${level.difficulty}]`,
                 CONFIG.LOGICAL_WIDTH - 24,
                 22
             );
