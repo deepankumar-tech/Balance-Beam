@@ -203,6 +203,46 @@ class LevelRegistry {
                 { type: 'KG_5', x: 270, y: 600 },
             ],
         };
+
+        // Level 3: Moving Blockers — moving obstacles with different paths and speeds
+        this.levels[2] = {
+            id: 3,
+            name: 'Moving Blockers',
+            configured: true,
+            holdDuration: 2.5,
+            criticalLimitDuration: 3.0,
+            timeLimit: 60,
+            usableHalfSpanMeters: null,
+            equilibriumAngleThreshold: 0.012,
+            equilibriumTorqueThreshold: 0.12,
+            lockedWeights: [{ type: 'KG_3', beamDistance: -1.25 }],
+            movableWeights: [
+                { type: 'KG_3', x: 150, y: 600 },
+                { type: 'KG_2', x: 220, y: 600 },
+            ],
+            blockers: [
+                {
+                    path: 'horizontal',
+                    x: 820,
+                    y: 395,
+                    min: 700,
+                    max: 960,
+                    speed: 130,
+                    width: 44,
+                    height: 28,
+                },
+                {
+                    path: 'vertical',
+                    x: 680,
+                    y: 320,
+                    min: 265,
+                    max: 430,
+                    speed: 95,
+                    width: 34,
+                    height: 36,
+                },
+            ],
+        };
     }
 
     getCurrentLevel() {
@@ -1441,6 +1481,173 @@ class BalanceMonitor {
 }
 
 /**
+ * Manages moving obstacles with configurable paths, speeds, warning indicators,
+ * and AABB sprite collision detection against weights.
+ */
+class BlockerManager {
+    constructor(environment, weightManager) {
+        this.environment = environment;
+        this.weightManager = weightManager;
+        this.blockers = [];
+        this.pulseTime = 0;
+    }
+
+    clear() {
+        this.blockers = [];
+    }
+
+    setBlockers(configs = []) {
+        this.blockers = configs.map((cfg) => ({
+            path: cfg.path || 'horizontal',
+            x: cfg.x,
+            y: cfg.y,
+            min: cfg.min,
+            max: cfg.max,
+            speed: cfg.speed ?? 100,
+            dir: 1,
+            width: cfg.width ?? 40,
+            height: cfg.height ?? 30,
+        }));
+    }
+
+    update(dt) {
+        this.pulseTime += dt;
+
+        for (const b of this.blockers) {
+            if (b.path === 'horizontal') {
+                b.x += b.dir * b.speed * dt;
+                if (b.x >= b.max) {
+                    b.x = b.max;
+                    b.dir = -1;
+                } else if (b.x <= b.min) {
+                    b.x = b.min;
+                    b.dir = 1;
+                }
+            } else if (b.path === 'vertical') {
+                b.y += b.dir * b.speed * dt;
+                if (b.y >= b.max) {
+                    b.y = b.max;
+                    b.dir = -1;
+                } else if (b.y <= b.min) {
+                    b.y = b.min;
+                    b.dir = 1;
+                }
+            }
+        }
+
+        this._checkCollisions();
+    }
+
+    _checkCollisions() {
+        if (this.blockers.length === 0) return;
+
+        for (const b of this.blockers) {
+            const bLeft = b.x - b.width / 2;
+            const bRight = b.x + b.width / 2;
+            const bTop = b.y - b.height / 2;
+            const bBottom = b.y + b.height / 2;
+
+            for (const w of this.weightManager.weights) {
+                if (w.locked) continue;
+
+                const pos = this.weightManager._getWorldCenter(w);
+                const wLeft = pos.x - w.width / 2;
+                const wRight = pos.x + w.width / 2;
+                const wTop = pos.y - w.height;
+                const wBottom = pos.y;
+
+                const overlaps =
+                    bLeft < wRight &&
+                    bRight > wLeft &&
+                    bTop < wBottom &&
+                    bBottom > wTop;
+
+                if (overlaps) {
+                    if (w.isDragging) {
+                        w.isDragging = false;
+                        if (this.weightManager.draggedWeight === w) {
+                            this.weightManager.draggedWeight = null;
+                        }
+                    }
+                    if (w.onBeam) {
+                        w.onBeam = false;
+                        w.beamDistance = null;
+                        w.x = pos.x;
+                        w.y = pos.y;
+                        this.weightManager.syncToPhysics();
+                    }
+                    w.vy = 140;
+                    w.x += b.dir * 24;
+                    this.weightManager.setFeedback('Hit by moving blocker!');
+                }
+            }
+        }
+    }
+
+    render(ctx) {
+        for (const b of this.blockers) {
+            this._drawPathIndicator(ctx, b);
+            this._drawBlockerSprite(ctx, b);
+        }
+    }
+
+    _drawPathIndicator(ctx, b) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(248, 113, 113, 0.25)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 6]);
+        ctx.beginPath();
+        if (b.path === 'horizontal') {
+            ctx.moveTo(b.min, b.y);
+            ctx.lineTo(b.max, b.y);
+        } else {
+            ctx.moveTo(b.x, b.min);
+            ctx.lineTo(b.x, b.max);
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // End-point warning markers
+        ctx.fillStyle = 'rgba(248, 113, 113, 0.45)';
+        if (b.path === 'horizontal') {
+            ctx.beginPath();
+            ctx.arc(b.min, b.y, 4, 0, Math.PI * 2);
+            ctx.arc(b.max, b.y, 4, 0, Math.PI * 2);
+            ctx.fill();
+        } else {
+            ctx.beginPath();
+            ctx.arc(b.x, b.min, 4, 0, Math.PI * 2);
+            ctx.arc(b.x, b.max, 4, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        ctx.restore();
+    }
+
+    _drawBlockerSprite(ctx, b) {
+        ctx.save();
+        const x = b.x - b.width / 2;
+        const y = b.y - b.height / 2;
+
+        // Body
+        ctx.fillStyle = '#7f1d1d';
+        ctx.strokeStyle = '#f87171';
+        ctx.lineWidth = 2;
+        this.environment._roundRect(ctx, x, y, b.width, b.height, 6);
+        ctx.fill();
+        ctx.stroke();
+
+        // Pulsing warning light
+        const pulse = 0.55 + 0.45 * Math.sin(this.pulseTime * 8);
+        ctx.fillStyle = `rgba(252, 165, 165, ${pulse})`;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, 5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+    }
+}
+
+/**
  * Core game engine managing the fixed-timestep loop and subsystems.
  */
 class GameEngine {
@@ -1464,6 +1671,10 @@ class GameEngine {
         );
         this.balanceMonitor = new BalanceMonitor(
             this.physics,
+            this.weightManager
+        );
+        this.blockerManager = new BlockerManager(
+            this.environment,
             this.weightManager
         );
 
@@ -1495,6 +1706,8 @@ class GameEngine {
         this.balanceMonitor.criticalLimitDuration =
             level.criticalLimitDuration ?? 2.5;
         this.levelTimer = level.timeLimit ?? Infinity;
+
+        this.blockerManager.setBlockers(level.blockers || []);
 
         for (const lw of level.lockedWeights || []) {
             this.weightManager.spawnWeight(lw.type, 0, 0, {
@@ -1577,6 +1790,7 @@ class GameEngine {
             }
 
             this.weightManager.update(dt, this.input);
+            this.blockerManager.update(dt);
             this.physics.step(dt);
             this.balanceMonitor.update(dt);
 
@@ -1591,6 +1805,7 @@ class GameEngine {
             this.environment.beamAngle = this.physics.angle;
             this.environment.render(ctx, this.state, this.levels.totalLevels);
             this._renderPlacementBounds(ctx);
+            this.blockerManager.render(ctx);
             this.weightManager.render(ctx);
             this.balanceMonitor.render(ctx, CONFIG.LOGICAL_WIDTH);
             this._renderLevelStatus(ctx);
