@@ -38,6 +38,7 @@ class InputManager {
             'ArrowLeft',
             'ArrowRight',
             'Space',
+            'Tab',
         ]);
 
         this._onKeyDown = this._handleKeyDown.bind(this);
@@ -767,9 +768,12 @@ class WeightManager {
             this.environment.beamLength / this.physics.beamLengthMeters;
         this.weights = [];
         this.nextId = 1;
+        this.selectedWeight = null;
         this.draggedWeight = null;
         this.dragOffsetX = 0;
         this.dragOffsetY = 0;
+        this.feedbackMessage = '';
+        this.feedbackTimer = 0;
 
         this._onPointerDown = this._handlePointerDown.bind(this);
         this._onPointerMove = this._handlePointerMove.bind(this);
@@ -784,8 +788,28 @@ class WeightManager {
 
     clear() {
         this.weights = [];
+        this.selectedWeight = null;
         this.draggedWeight = null;
         this.syncToPhysics();
+    }
+
+    setFeedback(message, duration = 1.6) {
+        this.feedbackMessage = message;
+        this.feedbackTimer = duration;
+    }
+
+    selectNext(direction = 1) {
+        const selectable = this.weights.filter((w) => !w.locked);
+        if (selectable.length === 0) {
+            this.selectedWeight = null;
+            return;
+        }
+        const idx = selectable.indexOf(this.selectedWeight);
+        const nextIdx =
+            idx === -1
+                ? 0
+                : (idx + direction + selectable.length) % selectable.length;
+        this.selectedWeight = selectable[nextIdx];
     }
 
     spawnWeight(typeKey, x, y, options = {}) {
@@ -836,6 +860,7 @@ class WeightManager {
                 pt.y >= top &&
                 pt.y <= bottom
             ) {
+                this.selectedWeight = w;
                 this.draggedWeight = w;
                 w.isDragging = true;
                 w.onBeam = false;
@@ -881,17 +906,21 @@ class WeightManager {
         // Check if released within beam drop zone
         const local = this._worldToBeamLocal(w.x, w.y);
         const halfBeam = this.environment.beamLength / 2 - w.width / 2 - 14;
-        if (
-            Math.abs(local.x) <= halfBeam &&
-            local.y >= -110 &&
-            local.y <= 30
-        ) {
-            const distanceMeters = this._resolveBeamOverlap(
-                w,
-                local.x / this.pixelsPerMeter
-            );
-            this._snapToBeam(w, distanceMeters);
-            this.syncToPhysics();
+        if (local.y >= -110 && local.y <= 30) {
+            if (Math.abs(local.x) <= halfBeam) {
+                const distanceMeters = this._resolveBeamOverlap(
+                    w,
+                    local.x / this.pixelsPerMeter
+                );
+                if (Math.abs(distanceMeters * this.pixelsPerMeter) <= halfBeam) {
+                    this._snapToBeam(w, distanceMeters);
+                    this.syncToPhysics();
+                } else {
+                    this.setFeedback('No space on beam at this position');
+                }
+            } else {
+                this.setFeedback('Invalid placement: outside beam');
+            }
         }
     }
 
@@ -947,7 +976,84 @@ class WeightManager {
         return { x: weight.x, y: weight.y };
     }
 
-    update(dt) {
+    _handleKeyboardControls(dt, input) {
+        if (!input) return;
+
+        if (input.wasPressed('Tab')) {
+            this.selectNext(1);
+        }
+
+        if (!this.selectedWeight) {
+            const first = this.weights.find((w) => !w.locked);
+            if (first && (input.isDown('ArrowLeft') || input.isDown('ArrowRight') || input.isDown('KeyA') || input.isDown('KeyD') || input.wasPressed('Space'))) {
+                this.selectedWeight = first;
+            }
+        }
+
+        const w = this.selectedWeight;
+        if (!w || w.locked || w.isDragging) return;
+
+        let moveDir = 0;
+        if (input.isDown('ArrowLeft') || input.isDown('KeyA')) moveDir -= 1;
+        if (input.isDown('ArrowRight') || input.isDown('KeyD')) moveDir += 1;
+
+        if (moveDir !== 0) {
+            if (w.onBeam) {
+                const maxDist =
+                    (this.environment.beamLength / 2 - w.width / 2 - 14) /
+                    this.pixelsPerMeter;
+                const target = Math.max(
+                    -maxDist,
+                    Math.min(maxDist, w.beamDistance + moveDir * 1.4 * dt)
+                );
+                const resolved = this._resolveBeamOverlap(w, target);
+                if (Math.abs(resolved) <= maxDist) {
+                    w.beamDistance = resolved;
+                    this.syncToPhysics();
+                }
+            } else if (w.y >= this.environment.groundY - 1) {
+                const halfW = w.width / 2;
+                w.x = Math.max(
+                    halfW + 16,
+                    Math.min(this.environment.width - halfW - 16, w.x + moveDir * 340 * dt)
+                );
+            }
+        }
+
+        if (input.wasPressed('Space') || input.wasPressed('Enter')) {
+            if (w.onBeam) {
+                const pos = this._getWorldCenter(w);
+                w.onBeam = false;
+                w.beamDistance = null;
+                w.x = pos.x;
+                w.y = pos.y;
+                w.vy = 0;
+                this.syncToPhysics();
+            } else {
+                const halfBeam = this.environment.beamLength / 2 - w.width / 2 - 14;
+                const rawMeters = (w.x - this.environment.pivotX) / this.pixelsPerMeter;
+                const clampedMeters = Math.max(
+                    -halfBeam / this.pixelsPerMeter,
+                    Math.min(halfBeam / this.pixelsPerMeter, rawMeters)
+                );
+                const resolved = this._resolveBeamOverlap(w, clampedMeters);
+                if (Math.abs(resolved * this.pixelsPerMeter) <= halfBeam) {
+                    this._snapToBeam(w, resolved);
+                    this.syncToPhysics();
+                } else {
+                    this.setFeedback('No space on beam at this position');
+                }
+            }
+        }
+    }
+
+    update(dt, input) {
+        if (this.feedbackTimer > 0) {
+            this.feedbackTimer = Math.max(0, this.feedbackTimer - dt);
+        }
+
+        this._handleKeyboardControls(dt, input);
+
         const gravityPx = this.physics.gravity * this.pixelsPerMeter;
 
         for (const w of this.weights) {
@@ -1022,21 +1128,74 @@ class WeightManager {
         }
 
         for (const w of this.weights) {
+            const isSelected = w === this.selectedWeight;
             if (w.onBeam && w.beamDistance !== null) {
                 ctx.save();
                 ctx.translate(this.environment.pivotX, this.environment.pivotY);
                 ctx.rotate(this.physics.angle);
                 const localX = w.beamDistance * this.pixelsPerMeter;
                 const localY = -this.environment.beamThickness / 2;
-                this._drawWeightShape(ctx, localX, localY, w, false);
+                this._drawWeightShape(ctx, localX, localY, w, false, isSelected);
+                if (isSelected) {
+                    ctx.fillStyle = '#38bdf8';
+                    ctx.font = '600 11px monospace';
+                    ctx.textAlign = 'center';
+                    const sign = w.beamDistance >= 0 ? '+' : '';
+                    ctx.fillText(
+                        `${sign}${w.beamDistance.toFixed(2)} m`,
+                        localX,
+                        localY - w.height - 18
+                    );
+                }
                 ctx.restore();
             } else {
-                this._drawWeightShape(ctx, w.x, w.y, w, w.isDragging);
+                this._drawWeightShape(ctx, w.x, w.y, w, w.isDragging, isSelected);
             }
+        }
+
+        this._drawControlsBar(ctx);
+        if (this.feedbackTimer > 0 && this.feedbackMessage) {
+            this._drawFeedbackToast(ctx, this.feedbackMessage);
         }
     }
 
-    _drawWeightShape(ctx, cx, bottomY, w, isDragging) {
+    _drawControlsBar(ctx) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.72)';
+        ctx.font = '500 12px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(
+            'Drag / Tap: Select & Move   |   ← → / A D: Shift   |   Space: Place / Drop   |   Tab: Next Weight',
+            this.environment.width / 2,
+            this.environment.height - 26
+        );
+        ctx.restore();
+    }
+
+    _drawFeedbackToast(ctx, message) {
+        ctx.save();
+        ctx.font = '600 13px system-ui, sans-serif';
+        const padding = 20;
+        const textW = ctx.measureText(message).width + padding * 2;
+        const x = (this.environment.width - textW) / 2;
+        const y = 72;
+
+        ctx.fillStyle = 'rgba(127, 29, 29, 0.88)';
+        ctx.strokeStyle = 'rgba(248, 113, 113, 0.65)';
+        ctx.lineWidth = 1.5;
+        this.environment._roundRect(ctx, x, y, textW, 34, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#fecaca';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(message, this.environment.width / 2, y + 17);
+        ctx.restore();
+    }
+
+    _drawWeightShape(ctx, cx, bottomY, w, isDragging, isSelected) {
         ctx.save();
 
         // Contact or drop shadow
@@ -1075,10 +1234,10 @@ class WeightManager {
         );
         ctx.fill();
 
-        ctx.strokeStyle = isDragging
-            ? 'rgba(56, 189, 248, 0.85)'
+        ctx.strokeStyle = isDragging || isSelected
+            ? 'rgba(56, 189, 248, 0.95)'
             : 'rgba(241, 245, 249, 0.3)';
-        ctx.lineWidth = isDragging ? 2 : 1;
+        ctx.lineWidth = isDragging || isSelected ? 2.5 : 1;
         ctx.stroke();
 
         // Engraved label
@@ -1174,7 +1333,7 @@ class GameEngine {
     }
 
         update(dt) {
-            this.weightManager.update(dt);
+            this.weightManager.update(dt, this.input);
             this.physics.step(dt);
         }
 
