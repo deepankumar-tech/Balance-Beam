@@ -1752,11 +1752,18 @@ class BalanceMonitor {
         ctx.textBaseline = 'middle';
         ctx.fillText(this.zone, x + 55, y + 21);
 
-        // Live telemetry
+        // Live telemetry + balance percentage
+        const balancePct = Math.round(
+            Math.max(0, 1 - Math.abs(this.physics.angle) / this.physics.maxAngle) * 100
+        );
         ctx.fillStyle = '#e2e8f0';
-        ctx.font = '500 11px monospace';
+        ctx.font = '600 11px monospace';
         ctx.textAlign = 'right';
-        ctx.fillText(`${this.angleDeg.toFixed(1)}°`, x + panelW - 12, y + 21);
+        ctx.fillText(
+            `${this.angleDeg.toFixed(1)}°  (${balancePct}%)`,
+            x + panelW - 12,
+            y + 21
+        );
 
         ctx.fillStyle = '#94a3b8';
         ctx.textAlign = 'left';
@@ -2369,6 +2376,7 @@ class GameEngine {
 
         this.showLevelSelect = false;
         this.victoryParticles = [];
+        this.score = 0;
         this._onCanvasClick = this._handleCanvasClick.bind(this);
         this.canvasManager.canvas.addEventListener('click', this._onCanvasClick);
 
@@ -2541,6 +2549,10 @@ class GameEngine {
 
         if (this.balanceMonitor.equilibriumAchieved) {
             this.levels.markCompleted(this.levels.currentIndex);
+            const timeBonus = Number.isFinite(this.levelTimer)
+                ? Math.round(this.levelTimer * 10)
+                : 100;
+            this.score += 500 + timeBonus;
             this.state = GAME_STATE.LEVEL_COMPLETE;
             if (this.levels.currentIndex === 9) {
                 this._spawnVictoryParticles();
@@ -2562,13 +2574,69 @@ class GameEngine {
         this.weightManager.render(ctx);
         this.balanceMonitor.render(ctx, CONFIG.LOGICAL_WIDTH);
         this._renderLevelStatus(ctx);
+        this._renderHudStats(ctx);
         this._renderLevelTutorial(ctx);
+        if (this.state === GAME_STATE.LEVEL_COMPLETE && this.levels.currentIndex < 9) {
+            this._renderStateBanner(
+                ctx,
+                'LEVEL COMPLETE! Press N for Next Level  |  R to Replay',
+                'rgba(6, 78, 59, 0.88)',
+                '#34d399'
+            );
+        } else if (this.state === GAME_STATE.GAME_OVER) {
+            this._renderStateBanner(
+                ctx,
+                'CHALLENGE FAILED — Press R to Retry  |  L for Level Select',
+                'rgba(127, 29, 29, 0.88)',
+                '#f87171'
+            );
+        }
         if (this.state === GAME_STATE.LEVEL_COMPLETE && this.levels.currentIndex === 9) {
             this._renderChampionshipVictory(ctx);
         }
         if (this.showLevelSelect) {
             this._renderLevelSelectOverlay(ctx);
         }
+    }
+
+    _renderHudStats(ctx) {
+        const remainingWeights = this.weightManager.weights.filter(
+            (w) => !w.locked && !w.onBeam
+        ).length;
+        const completedCount = this.levels.completedLevels.size;
+
+        ctx.save();
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '600 12px monospace';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText(
+            `SCORE: ${this.score}  |  PROGRESS: ${completedCount}/${this.levels.totalLevels}  |  WEIGHTS LEFT: ${remainingWeights}`,
+            24,
+            62
+        );
+        ctx.restore();
+    }
+
+    _renderStateBanner(ctx, text, bgColor, borderColor) {
+        ctx.save();
+        ctx.font = '700 15px system-ui, sans-serif';
+        const boxW = Math.min(680, ctx.measureText(text).width + 48);
+        const x = (CONFIG.LOGICAL_WIDTH - boxW) / 2;
+        const y = 160;
+
+        ctx.fillStyle = bgColor;
+        ctx.strokeStyle = borderColor;
+        ctx.lineWidth = 2;
+        this.environment._roundRect(ctx, x, y, boxW, 44, 10);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#f8fafc';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, CONFIG.LOGICAL_WIDTH / 2, y + 22);
+        ctx.restore();
     }
 
     _spawnVictoryParticles() {
@@ -2724,9 +2792,12 @@ class GameEngine {
             `LEVEL ${level.id}: ${level.name.toUpperCase()}  [${level.difficulty}]`,
             CONFIG.LOGICAL_WIDTH - 24,
             22
-        );
+        );Phase 19 – HUD System
+        Create a professional gameplay HUD displaying current level, score, countdown timer, beam angle, balance percentage, remaining weights and progress.Add animated balance meters, warning indicators and clear status messages.Ensure readability across screen sizes.
 
-        if (Number.isFinite(this.levelTimer)) {
+
+
+            if(Number.isFinite(this.levelTimer)) {
             ctx.fillStyle = this.levelTimer <= 10 ? '#f87171' : '#94a3b8';
             ctx.font = '600 13px monospace';
             ctx.fillText(
