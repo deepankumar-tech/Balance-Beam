@@ -2194,6 +2194,7 @@ class RotatingPlatformManager {
         this.angle = 0;
         if (!config) {
             this.audio.update(dt);
+        this.effects.update(dt);
         this.physics.externalTorque = 0;
         }
     }
@@ -2491,6 +2492,132 @@ class AudioManager {
 }
 
 /**
+ * Manages lightweight particle bursts, ambient lab dust motes,
+ * glowing pivot balance aura, and level transition fades.
+ */
+class EffectsManager {
+    constructor(environment) {
+        this.environment = environment;
+        this.particles = [];
+        this.transitionAlpha = 0;
+        this.time = 0;
+        this.motes = Array.from({ length: 18 }, () => ({
+            x: Math.random() * environment.width,
+            y: 40 + Math.random() * (environment.groundY - 60),
+            r: 1 + Math.random() * 1.8,
+            speedY: -6 - Math.random() * 10,
+            alpha: 0.1 + Math.random() * 0.2,
+        }));
+    }
+
+    triggerTransition() {
+        this.transitionAlpha = 1.0;
+    }
+
+    emitBurst(x, y, color = '#38bdf8', count = 12) {
+        for (let i = 0; i < count; i++) {
+            const angle = (Math.PI * 2 * i) / count + Math.random() * 0.4;
+            const speed = 50 + Math.random() * 110;
+            this.particles.push({
+                x,
+                y,
+                vx: Math.cos(angle) * speed,
+                vy: Math.sin(angle) * speed - 40,
+                life: 0.45 + Math.random() * 0.25,
+                maxLife: 0.7,
+                size: 2.5 + Math.random() * 2.5,
+                color,
+            });
+        }
+        if (this.particles.length > 120) {
+            this.particles.splice(0, this.particles.length - 120);
+        }
+    }
+
+    update(dt) {
+        this.time += dt;
+        if (this.transitionAlpha > 0) {
+            this.transitionAlpha = Math.max(0, this.transitionAlpha - dt * 2.8);
+        }
+
+        for (const m of this.motes) {
+            m.y += m.speedY * dt;
+            if (m.y < 20) {
+                m.y = this.environment.groundY - 20;
+                m.x = Math.random() * this.environment.width;
+            }
+        }
+
+        for (let i = this.particles.length - 1; i >= 0; i--) {
+            const p = this.particles[i];
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            p.vy += 260 * dt;
+            p.life -= dt;
+            if (p.life <= 0) {
+                this.particles.splice(i, 1);
+            }
+        }
+    }
+
+    renderBackgroundMotes(ctx) {
+        ctx.save();
+        for (const m of this.motes) {
+            ctx.fillStyle = `rgba(186, 230, 253, ${m.alpha})`;
+            ctx.beginPath();
+            ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        ctx.restore();
+    }
+
+    renderPivotGlow(ctx, zone, isBalanced) {
+        const color = isBalanced
+            ? '16, 185, 129'
+            : zone === BALANCE_ZONE.CRITICAL
+                ? '239, 68, 68'
+                : zone === BALANCE_ZONE.WARNING
+                    ? '245, 158, 11'
+                    : '56, 189, 248';
+        const pulse = 0.22 + 0.1 * Math.sin(this.time * 4);
+
+        ctx.save();
+        const grad = ctx.createRadialGradient(
+            this.environment.pivotX,
+            this.environment.pivotY,
+            6,
+            this.environment.pivotX,
+            this.environment.pivotY,
+            64
+        );
+        grad.addColorStop(0, `rgba(${color}, ${pulse})`);
+        grad.addColorStop(1, `rgba(${color}, 0)`);
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(this.environment.pivotX, this.environment.pivotY, 64, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+    }
+
+    renderForeground(ctx) {
+        ctx.save();
+        for (const p of this.particles) {
+            const alpha = Math.max(0, p.life / p.maxLife);
+            ctx.globalAlpha = alpha;
+            ctx.fillStyle = p.color;
+            ctx.fillRect(p.x, p.y, p.size, p.size);
+        }
+        ctx.globalAlpha = 1;
+
+        if (this.transitionAlpha > 0) {
+            ctx.fillStyle = `rgba(2, 6, 23, ${this.transitionAlpha})`;
+            ctx.fillRect(0, 0, this.environment.width, this.environment.height);
+        }
+        ctx.restore();
+    }
+}
+
+/**
  * Core game engine managing the fixed-timestep loop and subsystems.
  */
 class GameEngine {
@@ -2522,6 +2649,7 @@ class GameEngine {
         );
         this.fallingScheduler = new FallingWeightScheduler(this.weightManager);
         this.audio = new AudioManager();
+        this.effects = new EffectsManager(this.environment);
         this.pendulumManager = new PendulumManager(this.weightManager);
         this.rotatingPlatformManager = new RotatingPlatformManager(
             this.physics,
@@ -2601,6 +2729,7 @@ class GameEngine {
         this.blockerManager.setBlockers(level.blockers || []);
         this.fallingScheduler.setPattern(level.fallingPattern || []);
         this.victoryParticles = [];
+        this.effects.triggerTransition();
         this.pendulumManager.setPendulums(level.pendulums || []);
         this.rotatingPlatformManager.setPlatform(level.rotatingPlatform || null);
         this.windManager.setWind(level.windConfig || null);
@@ -2710,6 +2839,7 @@ class GameEngine {
         }
 
         this.audio.update(dt);
+        this.effects.update(dt);
         this.physics.externalTorque = 0;
         this.fallingScheduler.update(dt);
         this.weightManager.update(dt, this.input);
@@ -2763,6 +2893,12 @@ class GameEngine {
     render(ctx) {
         this.environment.beamAngle = this.physics.angle;
         this.environment.render(ctx, this.state, this.levels.totalLevels);
+        this.effects.renderBackgroundMotes(ctx);
+        this.effects.renderPivotGlow(
+            ctx,
+            this.balanceMonitor.zone,
+            this.physics.isBalanced()
+        );
         this._renderPlacementBounds(ctx);
         this.blockerManager.render(ctx);
         this.pendulumManager.render(ctx);
@@ -2770,6 +2906,7 @@ class GameEngine {
         this.windManager.render(ctx);
         this.fallingScheduler.render(ctx);
         this.weightManager.render(ctx);
+        this.effects.renderForeground(ctx);
         this.balanceMonitor.render(ctx, CONFIG.LOGICAL_WIDTH);
         this._renderLevelStatus(ctx);
         this._renderHudStats(ctx);
