@@ -371,6 +371,63 @@ class LevelRegistry {
                 { type: 'KG_10', x: 355, y: 600 },
             ],
         };
+
+        // Level 9: Extreme Balance — all mechanics combined
+        this.levels[8] = {
+            id: 9,
+            name: 'Extreme Balance',
+            configured: true,
+            holdDuration: 3.0,
+            criticalLimitDuration: 3.0,
+            timeLimit: 85,
+            usableHalfSpanMeters: 1.65,
+            equilibriumAngleThreshold: 0.015,
+            equilibriumTorqueThreshold: 0.20,
+            lockedWeights: [{ type: 'KG_5', beamDistance: -1.20 }],
+            movableWeights: [
+                { type: 'KG_2', x: 130, y: 600 },
+                { type: 'KG_3', x: 195, y: 600 },
+            ],
+            blockers: [
+                {
+                    path: 'horizontal',
+                    x: 840,
+                    y: 390,
+                    min: 730,
+                    max: 950,
+                    speed: 120,
+                    width: 42,
+                    height: 26,
+                },
+            ],
+            pendulums: [
+                {
+                    pivotX: 490,
+                    pivotY: 115,
+                    length: 245,
+                    amplitude: 0.44,
+                    frequency: 2.3,
+                    phase: 0,
+                    bobRadius: 18,
+                },
+            ],
+            rotatingPlatform: {
+                pivotX: 640,
+                pivotY: 225,
+                length: 150,
+                angularSpeed: 0.95,
+                torqueAmplitude: 7.0,
+            },
+            windConfig: {
+                baseStrength: 0.8,
+                gustAmplitude: 2.5,
+                frequency: 0.75,
+            },
+            fallingPattern: [
+                { delay: 3.0, type: 'KG_2', x: 780 },
+                { delay: 8.5, type: 'KG_3', x: 520 },
+            ],
+        };
     }
 
     getCurrentLevel() {
@@ -1993,7 +2050,7 @@ class RotatingPlatformManager {
         if (!this.config) return;
 
         this.angle += this.config.angularSpeed * dt;
-        this.physics.externalTorque =
+        this.physics.externalTorque +=
             this.config.torqueAmplitude * Math.sin(this.angle);
 
         // Check collision between rotating bar ends and dragged/airborne weights
@@ -2093,7 +2150,7 @@ class WindManager {
             this.config.gustAmplitude * Math.sin(this.config.frequency * this.elapsed);
 
         // Influence beam torque
-        this.physics.externalTorque = this.currentWind * 2.2;
+        this.physics.externalTorque += this.currentWind * 2.2;
 
         // Influence airborne weights
         for (const w of this.weightManager.weights) {
@@ -2296,6 +2353,7 @@ class GameEngine {
                 }
             }
 
+            this.physics.externalTorque = 0;
             this.fallingScheduler.update(dt);
             this.weightManager.update(dt, this.input);
             this.blockerManager.update(dt);
