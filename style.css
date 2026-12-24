@@ -35,6 +35,25 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
+  transition: background 0.4s ease;
+}
+
+#ui-overlay:has(.menu-card:not(.hidden)) {
+  background:
+    radial-gradient(circle at 20% 25%, rgba(56, 189, 248, 0.22) 0%, transparent 45%),
+    radial-gradient(circle at 80% 75%, rgba(245, 158, 11, 0.18) 0%, transparent 45%),
+    radial-gradient(circle at 50% 45%, #1e293b 0%, #090d16 68%, #020617 100%);
+  background-size: 130% 130%;
+  animation: menuBgShift 12s ease-in-out infinite alternate;
+}
+
+@keyframes menuBgShift {
+  from {
+    background-position: 0% 0%;
+  }
+  to {
+    background-position: 100% 100%;
+  }
 }
 
 .hidden {
@@ -62,62 +81,81 @@ body {
 
 .menu-card {
   pointer-events: auto;
-  width: min(380px, 90vw);
-  padding: 28px 24px;
-  background: rgba(15, 23, 42, 0.92);
-  border: 1px solid #334155;
-  border-radius: 14px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
-  backdrop-filter: blur(10px);
+  width: min(460px, 92vw);
+  padding: 36px 32px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  border-radius: 18px;
+  box-shadow:
+    0 28px 70px rgba(0, 0, 0, 0.72),
+    0 0 40px rgba(56, 189, 248, 0.12);
+  backdrop-filter: blur(14px);
   text-align: center;
+  animation: menuEnter 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes menuEnter {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .menu-card h1,
 .menu-card h2 {
-  font-size: 24px;
-  letter-spacing: 0.06em;
+  font-size: 32px;
+  letter-spacing: 0.08em;
   color: #f8fafc;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
+  text-shadow: 0 2px 14px rgba(56, 189, 248, 0.28);
 }
 
 .subtitle {
-  font-size: 13px;
+  font-size: 14px;
   color: #94a3b8;
-  margin-bottom: 20px;
+  margin-bottom: 24px;
 }
 
 .menu-actions {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin-top: 14px;
+  gap: 12px;
+  margin-top: 16px;
 }
 
 .menu-actions button {
-  padding: 11px 16px;
-  font-size: 14px;
+  padding: 14px 20px;
+  font-size: 16px;
   font-weight: 600;
   color: #e2e8f0;
-  background: #1e293b;
+  background: rgba(30, 41, 59, 0.9);
   border: 1px solid #334155;
-  border-radius: 8px;
+  border-radius: 10px;
   cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
+  transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
 }
 
 .menu-actions button:hover {
   background: #334155;
   border-color: #38bdf8;
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
 }
 
 .menu-actions button.primary {
-  background: #0284c7;
+  background: linear-gradient(135deg, #0284c7, #0ea5e9);
   border-color: #38bdf8;
   color: #ffffff;
+  box-shadow: 0 6px 20px rgba(14, 165, 233, 0.3);
 }
 
 .menu-actions button.primary:hover {
-  background: #0369a1;
+  background: linear-gradient(135deg, #0369a1, #0284c7);
+  box-shadow: 0 10px 26px rgba(14, 165, 233, 0.45);
 }
 
 .menu-actions button.danger {

@@ -192,7 +192,7 @@ class LevelRegistry {
             configured: true,
             holdDuration: 2.5,
             criticalLimitDuration: 3.0,
-            timeLimit: 45,
+            timeLimit: Infinity,
             usableHalfSpanMeters: 1.45,
             equilibriumAngleThreshold: 0.010,
             equilibriumTorqueThreshold: 0.10,
@@ -211,7 +211,7 @@ class LevelRegistry {
             configured: true,
             holdDuration: 2.5,
             criticalLimitDuration: 3.0,
-            timeLimit: 60,
+            timeLimit: Infinity,
             usableHalfSpanMeters: null,
             equilibriumAngleThreshold: 0.012,
             equilibriumTorqueThreshold: 0.12,
@@ -251,7 +251,7 @@ class LevelRegistry {
             configured: true,
             holdDuration: 2.5,
             criticalLimitDuration: 3.0,
-            timeLimit: 65,
+            timeLimit: Infinity,
             usableHalfSpanMeters: null,
             equilibriumAngleThreshold: 0.012,
             equilibriumTorqueThreshold: 0.12,
@@ -272,7 +272,7 @@ class LevelRegistry {
             configured: true,
             holdDuration: 2.5,
             criticalLimitDuration: 3.0,
-            timeLimit: 65,
+            timeLimit: Infinity,
             usableHalfSpanMeters: null,
             equilibriumAngleThreshold: 0.012,
             equilibriumTorqueThreshold: 0.12,
@@ -310,7 +310,7 @@ class LevelRegistry {
             configured: true,
             holdDuration: 2.0,
             criticalLimitDuration: 3.5,
-            timeLimit: 70,
+            timeLimit: Infinity,
             usableHalfSpanMeters: null,
             equilibriumAngleThreshold: 0.015,
             equilibriumTorqueThreshold: 0.18,
@@ -335,7 +335,7 @@ class LevelRegistry {
             configured: true,
             holdDuration: 2.5,
             criticalLimitDuration: 3.0,
-            timeLimit: 70,
+            timeLimit: Infinity,
             usableHalfSpanMeters: null,
             equilibriumAngleThreshold: 0.014,
             equilibriumTorqueThreshold: 0.16,
@@ -358,7 +358,7 @@ class LevelRegistry {
             configured: true,
             holdDuration: 3.0,
             criticalLimitDuration: 2.5,
-            timeLimit: 75,
+            timeLimit: Infinity,
             usableHalfSpanMeters: 1.55,
             equilibriumAngleThreshold: 0.010,
             equilibriumTorqueThreshold: 0.10,
@@ -379,7 +379,7 @@ class LevelRegistry {
             configured: true,
             holdDuration: 3.0,
             criticalLimitDuration: 3.0,
-            timeLimit: 85,
+            timeLimit: Infinity,
             usableHalfSpanMeters: 1.65,
             equilibriumAngleThreshold: 0.015,
             equilibriumTorqueThreshold: 0.20,
@@ -436,7 +436,7 @@ class LevelRegistry {
             configured: true,
             holdDuration: 3.5,
             criticalLimitDuration: 2.5,
-            timeLimit: 90,
+            timeLimit: Infinity,
             usableHalfSpanMeters: 1.55,
             equilibriumAngleThreshold: 0.010,
             equilibriumTorqueThreshold: 0.12,
@@ -606,6 +606,13 @@ class LabEnvironment {
         this.beamLength = 760;
         this.beamThickness = 22;
         this.beamAngle = 0; // radians, 0 = level
+
+        this.bgImage = new Image();
+        this.bgLoaded = false;
+        this.bgImage.onload = () => {
+            this.bgLoaded = true;
+        };
+        this.bgImage.src = 'game-bg.jpg';
     }
 
     render(ctx, state, totalLevels) {
@@ -622,12 +629,18 @@ class LabEnvironment {
     }
 
     _drawBackground(ctx) {
-        const bgGrad = ctx.createLinearGradient(0, 0, 0, this.groundY);
-        bgGrad.addColorStop(0, '#0b1120');
-        bgGrad.addColorStop(0.55, '#111827');
-        bgGrad.addColorStop(1, '#162032');
-        ctx.fillStyle = bgGrad;
-        ctx.fillRect(0, 0, this.width, this.height);
+        if (this.bgLoaded) {
+            ctx.drawImage(this.bgImage, 0, 0, this.width, this.height);
+            ctx.fillStyle = 'rgba(8, 12, 22, 0.35)';
+            ctx.fillRect(0, 0, this.width, this.groundY);
+        } else {
+            const bgGrad = ctx.createLinearGradient(0, 0, 0, this.groundY);
+            bgGrad.addColorStop(0, '#0b1120');
+            bgGrad.addColorStop(0.55, '#111827');
+            bgGrad.addColorStop(1, '#162032');
+            ctx.fillStyle = bgGrad;
+            ctx.fillRect(0, 0, this.width, this.height);
+        }
 
         // Subtle blueprint / lab wall grid
         ctx.save();
@@ -2193,8 +2206,6 @@ class RotatingPlatformManager {
         this.config = config;
         this.angle = 0;
         if (!config) {
-            this.audio.update(dt);
-            this.effects.update(dt);
             this.physics.externalTorque = 0;
         }
     }
@@ -2676,6 +2687,7 @@ class GameEngine {
 
         this._tick = this._loop.bind(this);
         this._initMenus();
+        this.loadLevel(0);
         this.state = GAME_STATE.READY;
         this._syncMenus();
     }
@@ -2847,6 +2859,7 @@ class GameEngine {
         }
 
         this.state = GAME_STATE.PLAYING;
+        this._syncMenus();
     }
 
     start() {
@@ -3232,12 +3245,9 @@ class GameEngine {
             `LEVEL ${level.id}: ${level.name.toUpperCase()}  [${level.difficulty}]`,
             CONFIG.LOGICAL_WIDTH - 24,
             22
-        );Phase 19 – HUD System
-        Create a professional gameplay HUD displaying current level, score, countdown timer, beam angle, balance percentage, remaining weights and progress.Add animated balance meters, warning indicators and clear status messages.Ensure readability across screen sizes.
+        );
 
-
-
-            if(Number.isFinite(this.levelTimer)) {
+        if (Number.isFinite(this.levelTimer)) {
             ctx.fillStyle = this.levelTimer <= 10 ? '#f87171' : '#94a3b8';
             ctx.font = '600 13px monospace';
             ctx.fillText(
