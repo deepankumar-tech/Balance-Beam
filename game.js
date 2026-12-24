@@ -2194,8 +2194,8 @@ class RotatingPlatformManager {
         this.angle = 0;
         if (!config) {
             this.audio.update(dt);
-        this.effects.update(dt);
-        this.physics.externalTorque = 0;
+            this.effects.update(dt);
+            this.physics.externalTorque = 0;
         }
     }
 
@@ -2377,7 +2377,7 @@ class AudioManager {
             this.masterGain.connect(this.ctx.destination);
         }
         if (this.ctx.state === 'suspended') {
-            this.ctx.resume().catch(() => {});
+            this.ctx.resume().catch(() => { });
         }
         if (this.musicEnabled && !this.musicInterval) {
             this._startAmbientMusic();
@@ -2486,7 +2486,7 @@ class AudioManager {
         window.removeEventListener('pointerdown', this._unlock);
         window.removeEventListener('keydown', this._unlock);
         if (this.ctx) {
-            this.ctx.close().catch(() => {});
+            this.ctx.close().catch(() => { });
         }
     }
 }
@@ -3307,10 +3307,7 @@ class GameEngine {
 
 window.addEventListener('DOMContentLoaded', () => {
     const canvas = document.getElementById('game-canvas');
-    if (!canvas) {Phase 18 – Level 10: Master of Balance
-    Create the final championship level.Combine all previously introduced physics mechanics.Introduce multiple obstacles, complex weight combinations and strict equilibrium requirements.Add an exciting final victory animation and championship completion screen.
-
-
+    if (!canvas) {
         throw new Error('Game canvas element #game-canvas not found.');
     }
 
